@@ -46,4 +46,7 @@ elif grep -qs 'heydot/hook.py' "$SETTINGS"; then
   exit 1
 fi
 rm -rf "$DATA_DIR"
+# The local signing certificate from install (its own keychain; this also takes it off the search list).
+KC="$HOME/Library/Keychains/heydot-signing.keychain-db"
+[ -f "$KC" ] && security delete-keychain "$KC" 2>/dev/null || true
 echo "✓ Heydot data removed (your Claude Code sessions are untouched)"
