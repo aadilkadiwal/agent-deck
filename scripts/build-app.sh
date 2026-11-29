@@ -13,14 +13,22 @@ fi
 swift build -c release --product AgentDeck ${CONST_FLAGS[@]+"${CONST_FLAGS[@]}"}
 swift build -c release --product AgentDeckWidget
 BIN="$(swift build -c release --show-bin-path)/AgentDeck"
+# The tool writes the same actions in a different order each run, so the committed copy changes only when they do.
+same_actions() {
+  /usr/bin/python3 -c 'import json, sys
+norm = lambda x: {k: norm(v) for k, v in x.items()} if isinstance(x, dict) else sorted((norm(v) for v in x), key=lambda v: json.dumps(v, sort_keys=True)) if isinstance(x, list) else x
+sys.exit(norm(json.load(open(sys.argv[1]))) != norm(json.load(open(sys.argv[2]))))' "$1" "$2" 2>/dev/null
+}
 if [ -n "$AIMP" ]; then
   OUT="$(mktemp -d)"
-  "$AIMP" --output "$OUT" --target-triple "$(uname -m)-apple-macos14.0" --module-name AgentDeck \
+  if "$AIMP" --output "$OUT" --target-triple "$(uname -m)-apple-macos14.0" --module-name AgentDeck \
     --toolchain-dir "$(dirname "$(dirname "$(dirname "$(xcrun --find swift)")")")" --binary-file "$BIN" \
     --source-files Sources/AgentDeck/*.swift --swift-const-vals "$(swift build -c release --show-bin-path)/AgentDeck.build/AgentDeck.swiftconstvalues" \
     --sdk-root "$(xcrun --show-sdk-path)" --compile-time-extraction --platform-family macOS --deployment-target 14.0 \
     --bundle-identifier com.aadilkadiwal.agent-deck --xcode-version "$(xcodebuild -version 2>/dev/null | awk '/Build version/ {print $3}')" >/dev/null 2>&1 \
-    && rm -rf Resources/Metadata.appintents && cp -R "$OUT/Metadata.appintents" Resources/
+    && ! same_actions "$OUT/Metadata.appintents/extract.actionsdata" Resources/Metadata.appintents/extract.actionsdata; then
+    rm -rf Resources/Metadata.appintents && cp -R "$OUT/Metadata.appintents" Resources/
+  fi
   rm -rf "$OUT"
 fi
 
