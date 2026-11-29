@@ -184,6 +184,27 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
              body: lines.joined(separator: "\n"), sessionId: nil)
     }
 
+    /// Once per command and error: the same failure three times running.
+    func stuck(_ s: LiveSession, name: String, _ st: Stuck) {
+        guard enabled(Key.waiting) else { return }
+        let sid = s.sessionId
+        let mins = max(1, Int(st.last.timeIntervalSince(st.first) / 60))
+        var alert = PeekAlert(id: "stuck-\(sid)", kind: .needs, title: "Same command failed \(st.times) times in \(mins) min",
+                              meta: name, code: st.command, lines: [st.error])
+        alert.tag = "Looks stuck"
+        alert.actions = [.init(title: "Ignore", done: "Ignored until the error changes") { [weak self] in self?.model?.ignoreStuck(sid) }]
+            + (model?.canReply(sid) == true ? [.init(title: "Reply…") { [weak self] in self?.model?.replyFromAlert(sid) }] : [])
+            + [show(sid)]
+        post(alert, title: "\(name) looks stuck", body: "\(st.command)\n\(st.error)", sessionId: sid)
+    }
+
+    func queuedStarted(_ folders: [String]) {
+        guard !folders.isEmpty else { return }
+        post(PeekAlert(id: "queued-\(Date().timeIntervalSince1970)", kind: .back, title: "Your limit reset. Started \(folders.joined(separator: ", ")).",
+                       lines: ["The sessions you queued are running."]),
+             body: "Started \(folders.joined(separator: ", "))", sessionId: nil)
+    }
+
     /// The reminder for a prompt nobody answered reuses its alert id, so answering clears either one.
     func stillWaiting(_ s: LiveSession, name: String, waited: TimeInterval) {
         guard enabled(Key.waiting) else { return }
@@ -212,7 +233,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         case .question:
             (title, body, category) = ("\(name) asks", r.questions.map(\.question).joined(separator: "\n"), nil)
         }
-        let decide = { [weak self] (a: ApprovalAnswer) -> Void in self?.model?.answer(r.id, a) }
+        let decide = { [weak self] (a: ApprovalAnswer) -> Void in self?.model?.answer(r.id, a, via: .notch) }
         let review = { () -> Void in StatusMenu.open() }
         var alert = PeekAlert(id: "approval-\(r.id)", kind: r.risk != nil ? .risky : .needs, title: title)
         alert.tag = waited.map { "Still waiting · \(Fmt.span($0))" } ?? r.risk.map { "Risky · \($0)" }
@@ -255,6 +276,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private func post(_ alert: PeekAlert, title: String? = nil, body: String, sessionId: String?, category: String? = nil, info: [String: Any] = [:]) {
         if Self.snoozedUntil != nil { return }
         var alert = alert
+        // A Focus filter can limit alerts to some projects; the others stay in the menu.
+        if focused, let sessionId, !HeydotFocusFilter.allows(cwd: model?.live.first(where: { $0.sessionId == sessionId })?.cwd
+                                                                     ?? model?.approvals.first(where: { $0.sessionId == sessionId })?.cwd) { return }
         // In a Focus a stuck session still gets through, without a sound; the rest waits for the Focus to end.
         if focused {
             guard alert.kind == .needs || alert.kind == .risky else {

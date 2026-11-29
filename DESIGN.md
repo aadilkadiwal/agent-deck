@@ -108,6 +108,7 @@ Five colors that mark a session: teal, pink, indigo, cyan, slate. Slate has its 
 - **Status colors are reserved.** Orange, blue, bluish green and red only ever mean waiting, working, done and risky. Nothing decorative uses them.
 - **Never color alone.** Every status also has a shape or a word: hollow, solid and ringed dots; an icon on each prompt; the RISKY tag.
 - **One tint per surface.** A surface gets at most one tinted background; emphasis beyond that comes from weight, not more color.
+- **Increase Contrast.** With the macOS setting on, status and brand colors go deeper on light and brighter on dark, and every tinted surface (callouts, waiting rows, the welcome and recap cards) also gets a 1.5 pt edge in its tint.
 
 ## Typography
 
@@ -175,7 +176,31 @@ A floating window that stays above other apps. Full: usage line, prompt cards, o
 
 ### Welcome card
 
-Shown once in the dropdown, on a violet tint (the only brand color inside the app): setup status (with Repair), ⌘K, and "Choose a shortcut…", which opens Settings → Shortcuts. Dismissed with "Got it".
+Shown once in the dropdown, on a violet tint: a three-step checklist that ticks itself off ("Hooks are working", "Answer a prompt from here" with Try one, which sends the test prompt, and "Choose a shortcut (optional)"), with "n of 3". Dismissed with "Got it".
+
+### Recap card ("While you were away")
+
+On the brand tint above everything else when the dropdown opens after ten minutes or more away. One line per session, waiting first, then finished, then still working, each with a status symbol (hand, check, ellipsis) in its status color; four shown, "And n more" for the rest. A line opens its session. Esc or Got it clears it.
+
+### What will this do?
+
+Inside a risky Bash card, under the command: a neutral box with the local count ("Deletes 240 files (1.8 MB) inside this project. None are tracked by git…"), worked out on the Mac without running anything.
+
+### Queued row
+
+Under Running, headed "Queued · starts when the limit resets": a dashed hollow dot (not started, so never a status color), the folder or name, "Starts at 21:13 · in 2 h 1 min", the first prompt, and Cancel.
+
+### Looks stuck
+
+A second line under the row's activity line, in the waiting text color: "Looks stuck · same error 3×". The command, the time it took and the error are its tooltip.
+
+### Approvals, timeline, This week
+
+Approvals is a Details sidebar item with a standard table (Time, Session, Asked, Answer, From, Waited), a segmented filter and Export CSV. The session timeline is five thin lanes in the Conversation panel: session colors for tools, waiting orange for waits. This week is a grid of plain tiles (value in `.title3` semibold, caption in `.subheadline`).
+
+### Desktop widget
+
+Small: two usage bars and "n need you". Medium: bars on the left, up to four sessions with their state dot and activity on the right. System widget background, the same status colors.
 
 ## Do's and Don'ts
 

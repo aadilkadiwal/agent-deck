@@ -1,8 +1,9 @@
 import HeydotCore
+import AppKit
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general = "General", notifications = "Alerts", shortcuts = "Shortcuts", storage = "Storage", health = "Health"
+    case general = "General", notifications = "Alerts", shortcuts = "Shortcuts", storage = "Storage", health = "Health", about = "About"
     var id: String { rawValue }
     static let key = "settingsPage"
 
@@ -13,6 +14,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .shortcuts: "keyboard"
         case .storage: "internaldrive"
         case .health: "stethoscope"
+        case .about: "info.circle"
         }
     }
 }
@@ -33,6 +35,9 @@ struct SettingsView: View {
     @State private var cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
     @State private var confirmCleanup = false
     @AppStorage("autoCleanLeftovers") private var autoCleanLeftovers = false
+    @State private var riskyWords = UserDefaults.standard.stringArray(forKey: Risk.customKey) ?? []
+    @State private var newWord = ""
+    @State private var report: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var old: [HistorySession] { model.closed.filter { $0.lastActive < cutoff } }
@@ -67,6 +72,7 @@ struct SettingsView: View {
                         case .shortcuts: shortcuts
                         case .storage: storage
                         case .health: health
+                        case .about: about
                         }
                     }
                     .formStyle(.grouped)
@@ -77,6 +83,7 @@ struct SettingsView: View {
         }
         .frame(minWidth: 520, idealWidth: 560, minHeight: 420, idealHeight: 520)
         .onAppear { updater.check() }
+        .onChange(of: riskyWords) { UserDefaults.standard.set(riskyWords, forKey: Risk.customKey) }
         .task { await model.checkHealth() }
         .task { await model.refreshStorage() }
     }
@@ -135,6 +142,22 @@ struct SettingsView: View {
             Note("Prompts, questions and plans show up in the menu and as alerts. The terminal still asks too, and whichever you answer first counts. Risky commands always need a click.")
         }
 
+        Section {
+            ForEach(riskyWords, id: \.self) { w in
+                HStack {
+                    Text(w).font(.callout.monospaced())
+                    Spacer()
+                    Button("Remove") { riskyWords.removeAll { $0 == w } }
+                }
+            }
+            HStack {
+                TextField("Like prod-db or kubectl delete", text: $newWord).onSubmit(addWord)
+                Button("Add", action: addWord).disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        } header: { Text("Also treat as risky") } footer: {
+            Note("Any command containing one of these is marked risky: it always needs a click and can't be always allowed. Heydot already flags deletes, force pushes, secrets, publishing, deploys and uploads.")
+        }
+
         if !model.allowedRules.isEmpty {
             Section {
                 ForEach(model.allowedRules) { r in
@@ -157,7 +180,7 @@ struct SettingsView: View {
                 ForEach(TerminalApp.allCases.filter { $0.isInstalled || $0.rawValue == terminalApp }) { Text($0.title).tag($0.rawValue) }
             }
             if terminalApp != TerminalApp.iterm.rawValue {
-                Note("Reply, rename, compact, clear and phone type into a session, so they work only for sessions in iTerm.")
+                Note("Reply, rename, compact, clear and phone type into a session, so they work for sessions in iTerm, and in tmux in any terminal.")
             }
             Toggle(AppModel.keepAwakeTitle, isOn: Binding(get: { keepAwake }, set: { keepAwake = $0; model.setKeepAwake($0) }))
             Toggle("Show when Claude is having problems", isOn: Binding(get: { checkStatus }, set: { checkStatus = $0; model.checkServiceStatus(every: 0) }))
@@ -295,9 +318,124 @@ struct SettingsView: View {
         }
 
         Section {
+            testRow("A prompt reaches Heydot", model.setupTest?.reached)
+            testRow("Your answer reaches Claude Code", model.setupTest?.answered)
+            LabeledContent("Control iTerm (Automation)") {
+                switch model.itermAllowed {
+                case true?: Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(Tone.okText)
+                case false?:
+                    Button("Allow in System Settings…") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
+                    }
+                case nil: Text(NSRunningApplication.runningApplications(withBundleIdentifier: SessionWindow.itermBundleId).isEmpty ? "iTerm isn't open" : "Not asked yet")
+                    .foregroundStyle(.secondary)
+                }
+            }
+            LabeledContent("Notifications") {
+                if model.notificationsOff {
+                    Button("Turn on…") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")!)
+                    }
+                } else { Label("On", systemImage: "checkmark.circle.fill").foregroundStyle(Tone.okText) }
+            }
+            HStack {
+                Spacer()
+                Button(model.setupTest?.answered == .waiting && model.setupTest != nil ? "Waiting for your answer…" : "Send a test prompt") {
+                    model.sendTestPrompt()
+                    StatusMenu.open()
+                }
+                .disabled(model.setupTest != nil && model.setupTest?.answered == .waiting)
+            }
+        } header: { Text("Test my setup") } footer: {
+            Note("Sends a harmless prompt through Claude Code's hook, the same way a real one comes. Answer the TEST card in the menu. Nothing runs.")
+        }
+
+        Section {
+            LabeledContent("Claude Code") {
+                if let v = model.claudeVersion {
+                    Text(Compatibility.isNewer(v) ? "\(v) · newer than this Heydot was checked with" : "\(v) · checked").foregroundStyle(Compatibility.isNewer(v) ? Tone.warnText : .secondary)
+                } else { Text(model.cli == nil ? "not found" : "…").foregroundStyle(.secondary) }
+            }
+            ForEach(model.compat) { c in
+                LabeledContent(c.title) {
+                    if let problem = c.problem {
+                        Text(problem).foregroundStyle(Tone.warnText).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                    } else { Label("Working", systemImage: "checkmark.circle.fill").foregroundStyle(Tone.okText) }
+                }
+            }
             LabeledContent("Usage numbers", value: model.usageSourceText)
-            LabeledContent("Claude Code", value: model.cli.map { Fmt.shortPath($0.executable.path) } ?? "not found")
-        } header: { Text("Status") }
+        } header: { Text("Claude Code") } footer: {
+            Note(model.compat.contains { !$0.ok }
+                 ? "A Claude Code update changed a file Heydot reads, so that part is paused. The rest keeps working. Updating Heydot usually fixes it."
+                 : "Heydot reads files Claude Code writes. If an update changes one, only that part pauses and this page says which.")
+        }
+
+        Section {
+            if let report {
+                Text(report).font(.subheadline.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Text("Never included: transcripts, commands, prompts, session or project names.").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Copy") { copy(report) }
+                    Button("Open GitHub issue") { Feedback.open(title: "Problem: ", body: "What happened?\n\n\nWhat did you expect?\n\n\n---\n" + report, label: "bug") }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else {
+                HStack {
+                    Text("Collects versions, setup and recent errors so a bug report has what it needs. You see all of it first.")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Report a problem…") { Task { await model.checkHealth(); report = model.diagnostics() } }
+                }
+            }
+        } header: { Text("Report a problem") }
+    }
+
+    private func testRow(_ title: String, _ step: SetupTest.Step?) -> some View {
+        LabeledContent(title) {
+            switch step {
+            case .passed?: Label("Working", systemImage: "checkmark.circle.fill").foregroundStyle(Tone.okText)
+            case .failed(let why)?: Text(why).foregroundStyle(Tone.warnText).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+            case .waiting?: ProgressView().controlSize(.small)
+            case nil: Text("Not tested yet").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func addWord() {
+        let w = newWord.trimmingCharacters(in: .whitespaces)
+        guard !w.isEmpty, !riskyWords.contains(w) else { return }
+        riskyWords.append(w)
+        newWord = ""
+    }
+
+    @ViewBuilder private var about: some View {
+        Section {
+            LabeledContent("Version", value: Feedback.version)
+            LabeledContent("Energy") {
+                // An hourly rate only means something after an hour; launch itself costs a few seconds.
+                let up = Date().timeIntervalSince(model.launchedAt), cpu = model.cpuSeconds
+                Text(up < 3600 ? "\(String(format: "%.1f", cpu)) s of CPU since it opened \(Fmt.duration(up)) ago"
+                     : "\(String(format: "%.1f", cpu / (up / 3600))) s of CPU an hour, over \(Fmt.duration(up))")
+                    .monospacedDigit().foregroundStyle(.secondary)
+            }
+            .help("CPU time Heydot has used since it opened. With nothing running it checks less often.")
+            HStack {
+                Button("Send feedback…") { Feedback.open() }
+                Button("Source code") { NSWorkspace.shared.open(URL(string: Feedback.repo)!) }
+                Spacer()
+            }
+        } header: { Text("Heydot") } footer: {
+            Note("Heydot is an independent, open-source app for Claude Code. It isn't made or endorsed by Anthropic. MIT licence.")
+        }
+
+        Section {
+            LabeledContent("status.claude.com", value: "every few minutes, only while a session works or the menu is open")
+            LabeledContent("Anthropic's usage numbers", value: "every 10 minutes, only when no Claude Code on this Mac sends them")
+            LabeledContent("Updates", value: "git fetch, when you check")
+        } header: { Text("What leaves your Mac") } footer: {
+            Note("Nothing else. No account, no analytics, no server of ours. Everything else Heydot shows is read from files Claude Code already writes on this Mac.")
+        }
     }
 }
 

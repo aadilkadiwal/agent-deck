@@ -15,6 +15,12 @@
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSFocusStatusUsageDescription</key><string>Heydot keeps alerts quiet while you're in a Focus.</string>
+    <!-- heydot://menu opens the dropdown; the desktop widget links to it. -->
+    <key>CFBundleURLTypes</key>
+    <array><dict>
+        <key>CFBundleURLName</key><string>com.aadilkadiwal.heydot</string>
+        <key>CFBundleURLSchemes</key><array><string>heydot</string></array>
+    </dict></array>
     <key>NSAppleEventsUsageDescription</key><string>Heydot opens and resumes Claude Code sessions in iTerm.</string>
 </dict>
 </plist>

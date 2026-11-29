@@ -40,4 +40,11 @@ public enum Git {
         }
         return nil
     }
+
+    public static func commits(_ cwd: String, since: Date) -> Int? {
+        guard branch(cwd) != nil,
+              let r = try? Subprocess.run(URL(fileURLWithPath: "/usr/bin/git"), ["-C", cwd, "rev-list", "--count", "--since=\(Int(since.timeIntervalSince1970))", "HEAD"], timeout: 5),
+              r.status == 0 else { return nil }
+        return Int(String(decoding: r.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 }
