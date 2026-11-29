@@ -58,8 +58,6 @@ public enum Leftovers {
         let e = FileManager.default.enumerator(at: s.fileURL.deletingPathExtension(), includingPropertiesForKeys: nil)
         while let f = e?.nextObject() as? URL { if f.pathExtension == "jsonl" { transcripts.append(f) } }
 
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var created = Set<String>(), lastTouch: [String: Date] = [:]
         for t in transcripts {
             guard let data = try? Data(contentsOf: t) else { continue }
@@ -68,7 +66,7 @@ public enum Leftovers {
                       let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
                       let r = o["toolUseResult"] as? [String: Any], let path = r["filePath"] as? String else { continue }
                 if r["type"] as? String == "create" { created.insert(path) }
-                if let ts = (o["timestamp"] as? String).flatMap(iso.date(from:)) { lastTouch[path] = max(lastTouch[path] ?? ts, ts) }
+                if let ts = (o["timestamp"] as? String).flatMap(Date.iso) { lastTouch[path] = max(lastTouch[path] ?? ts, ts) }
             }
         }
 

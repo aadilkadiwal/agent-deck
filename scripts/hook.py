@@ -32,22 +32,15 @@ def send(message, wait=0):
     try:
         if os.stat(SOCKET).st_uid != os.getuid():
             return None
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(wait or 1)
-        s.connect(SOCKET)
-        # One line. While waiting our side stays open: Agent Deck takes end-of-file to mean we've gone away.
-        s.sendall(json.dumps(message).encode() + b"\n")
-        if not wait:
-            s.close()
-            return None
-        chunks = []
-        while True:
-            c = s.recv(65536)
-            if not c:
-                break
-            chunks.append(c)
-        s.close()
-        reply = json.loads(b"".join(chunks).decode() or "{}")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(wait or 1)
+            s.connect(SOCKET)
+            # One line. While waiting our side stays open: Agent Deck takes end-of-file to mean we've gone away.
+            s.sendall(json.dumps(message).encode() + b"\n")
+            if not wait:
+                return None
+            raw = b"".join(iter(lambda: s.recv(65536), b""))
+        reply = json.loads(raw.decode() or "{}")
         return reply if isinstance(reply, dict) and reply else None
     except Exception:
         return None
@@ -216,12 +209,12 @@ def uninstall():
 
 
 def check():
-    report = {"hookScript": os.path.exists(HOOK)}
-    have = (load(CLAUDE_SETTINGS) or {}).get("hooks") or {}
+    settings = load(CLAUDE_SETTINGS) or {}
+    have = settings.get("hooks") or {}
     ok = all(sum(1 for g in have.get(e, []) for h in (g.get("hooks", []) if isinstance(g, dict) else []) if ours(h)) == len(groups)
              for e, groups in claude_hooks().items())
-    report["claude"] = "ok" if ok else "missing"
-    line = (load(CLAUDE_SETTINGS) or {}).get("statusLine") or {}
+    line = settings.get("statusLine") or {}
+    report = {"claude": "ok" if ok else "missing"}
     report["statusLine"] = "ok" if line.get("command") == os.path.join(DATA, "statusline-tap.sh") else "missing"
     print(json.dumps(report))
 

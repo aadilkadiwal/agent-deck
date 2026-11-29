@@ -2,50 +2,38 @@ import AgentDeckCore
 import AppKit
 import SwiftUI
 
-struct PeekAlert {
-    enum Kind {
-        case needs, risky, done, warn, runsOut, reached, back
-
-        var mood: DotMood {
-            switch self {
-            case .needs: .needs
-            case .risky: .risky
-            case .done: .done
-            case .warn: .warn
-            case .runsOut: .runsOut
-            case .reached: .reached
-            case .back: .back
-            }
+// The alert's kind is Dot's mood; idle and working never raise one.
+extension DotMood {
+    var word: String {
+        switch self {
+        case .needs, .idle, .working: "Waiting for you"
+        case .risky: "Risky"
+        case .done: "Done"
+        case .warn: "Close to the limit"
+        case .runsOut: "Running out"
+        case .reached: "Limit reached"
+        case .back: "You're back"
         }
-        var word: String {
-            switch self {
-            case .needs: "Waiting for you"
-            case .risky: "Risky"
-            case .done: "Done"
-            case .warn: "Close to the limit"
-            case .runsOut: "Running out"
-            case .reached: "Limit reached"
-            case .back: "You're back"
-            }
-        }
-        var sound: String {
-            switch self {
-            case .needs, .risky: "DotNeeds"
-            case .warn, .runsOut, .reached: "DotLimit"
-            case .done, .back: "DotDone"
-            }
-        }
-        /// Seconds on screen; questions stay until answered or clicked away.
-        var seconds: Double? {
-            switch self {
-            case .needs, .risky: nil
-            case .warn, .runsOut, .reached: 6
-            case .done, .back: 4
-            }
-        }
-        var isLimit: Bool { self == .warn || self == .runsOut || self == .reached }
     }
+    var sound: String {
+        switch self {
+        case .needs, .risky, .idle, .working: "DotNeeds"
+        case .warn, .runsOut, .reached: "DotLimit"
+        case .done, .back: "DotDone"
+        }
+    }
+    /// Seconds on screen; questions stay until answered or clicked away.
+    var seconds: Double? {
+        switch self {
+        case .needs, .risky, .idle, .working: nil
+        case .warn, .runsOut, .reached: 6
+        case .done, .back: 4
+        }
+    }
+    var isLimit: Bool { self == .warn || self == .runsOut || self == .reached }
+}
 
+struct PeekAlert {
     struct Action {
         enum Style { case plain, primary, danger }
         let title: String
@@ -55,7 +43,7 @@ struct PeekAlert {
     }
 
     let id: String
-    let kind: Kind
+    let kind: DotMood
     let title: String
     var meta: String?
     var code: String?
@@ -92,7 +80,6 @@ final class PeekState {
     var open = false
     var progress = 1.0
     var doneText: String?
-    var percent: Double?
 }
 
 @MainActor
@@ -162,7 +149,6 @@ enum Peek {
         self.panel = panel
         guard let place = placement() else { return }
         state.alert = alert
-        state.percent = alert.percent
         state.shape = place.0
         state.open = false
         state.wide = false
@@ -321,10 +307,10 @@ private struct PeekView: View {
     }
 
     @ViewBuilder private func content(_ a: PeekAlert) -> some View {
-        let color = Dot.moodColor(a.kind.mood)
+        let color = Dot.moodColor(a.kind)
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 12) {
-                Dot(mood: a.kind.mood, percent: state.percent, size: 40, celebrate: a.celebrate)
+                Dot(mood: a.kind, percent: a.percent, size: 40, celebrate: a.celebrate)
                 VStack(alignment: .leading, spacing: 2) {
                     Text((a.tag ?? a.kind.word).uppercased()).font(PeekFont.eyebrow).tracking(0.6).foregroundStyle(color)
                     Text(a.title).font(PeekFont.title).foregroundStyle(.white).lineLimit(3)

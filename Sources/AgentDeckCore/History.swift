@@ -79,15 +79,13 @@ public final class HistoryScanner: @unchecked Sendable {
     static func parse(chunks: [Data], sessionId: String, url: URL, mtime: Date, size: Int64, folderSlug: String) -> HistorySession? {
         var cwd: String?, custom: String?, agent: String?, ai: String?, prompt: String?, model: String?, branch: String?
         var firstAt: Date?, lastAt: Date?
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         for chunk in chunks {
             for line in chunk.split(separator: UInt8(ascii: "\n")) {
                 guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
                 if cwd == nil, let c = o["cwd"] as? String { cwd = c }
                 if let b = o["gitBranch"] as? String, !b.isEmpty, b != "HEAD" { branch = b }
                 if let t = o["type"] as? String, t == "user" || t == "assistant",
-                   let ts = (o["timestamp"] as? String).flatMap(iso.date(from:)) {
+                   let ts = (o["timestamp"] as? String).flatMap(Date.iso) {
                     firstAt = firstAt ?? ts
                     lastAt = ts
                 }
@@ -189,13 +187,11 @@ public struct SessionDetail: Equatable, Sendable {
     static func parse(_ data: Data, since: Date? = nil) -> SessionDetail {
         var d = SessionDetail()
         var seen = Set<String>()
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         for line in data.split(separator: UInt8(ascii: "\n")) {
             guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
             let type = o["type"] as? String
             guard type == "user" || type == "assistant" else { continue }
-            let ts = (o["timestamp"] as? String).flatMap(iso.date(from:))
+            let ts = (o["timestamp"] as? String).flatMap(Date.iso)
             if let ts {
                 d.firstAt = d.firstAt ?? ts
                 d.lastAt = ts
@@ -301,14 +297,12 @@ public struct Conversation: Equatable, Sendable {
         }
 
         private mutating func parse(_ data: Data) {
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             for line in data.split(separator: UInt8(ascii: "\n")) {
                 guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
                       o["isSidechain"] as? Bool != true else { continue }
                 let type = o["type"] as? String
                 guard type == "user" || type == "assistant" else { continue }
-                let at = (o["timestamp"] as? String).flatMap(iso.date(from:))
+                let at = (o["timestamp"] as? String).flatMap(Date.iso)
                 let content = (o["message"] as? [String: Any])?["content"]
                 if type == "user" {
                     if let r = o["toolUseResult"] as? [String: Any], r["type"] as? String == "create", let p = r["filePath"] as? String { created.insert(p) }
@@ -359,4 +353,9 @@ public struct Conversation: Equatable, Sendable {
         guard let detail, !detail.isEmpty else { return name }
         return "\(name) · \(detail.count > 120 ? String(detail.prefix(120)) + "…" : detail)"
     }
+}
+
+extension Date {
+    /// Claude Code's timestamps: ISO 8601, with or without fractional seconds.
+    static func iso(_ s: String) -> Date? { try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(s) }
 }

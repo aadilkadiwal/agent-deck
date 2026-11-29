@@ -222,7 +222,7 @@ struct ApprovalCard: View {
                 if let rule = request.alwaysLabel {
                     Menu("For this session") {
                         ForEach([RuleScope.project, .everywhere], id: \.self) { scope in
-                            Button(Self.scopeTitle(scope, cwd: request.cwd)) { model.answer(request.id, .allow(always: true, scope: scope)) }
+                            Button(scope == .project ? "Always allow in \(Fmt.folderTitle(request.cwd))" : "Always allow in every project") { model.answer(request.id, .allow(always: true, scope: scope)) }
                         }
                     } primaryAction: { model.answer(request.id, .allow(always: true, scope: .session)) }
                     .menuStyle(.borderedButton).fixedSize()
@@ -255,16 +255,6 @@ extension ApprovalRequest {
         case .permission: return "hand.raised.fill"
         case .plan: return "list.bullet.clipboard.fill"
         case .question: return "questionmark.bubble.fill"
-        }
-    }
-}
-
-extension ApprovalCard {
-    static func scopeTitle(_ scope: RuleScope, cwd: String) -> String {
-        switch scope {
-        case .session: "For this session"
-        case .project: "Always allow in \(Fmt.folderTitle(cwd))"
-        case .everywhere: "Always allow in every project"
         }
     }
 }
