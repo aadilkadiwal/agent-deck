@@ -110,6 +110,9 @@ struct MenuView: View {
                 healthBanner
                 if let st = model.serviceStatus { statusBanner(st).padding(.bottom, 8).transition(slide(from: .top)) }
                 if confirm == .stopIdle { confirmBar(.stopIdle).padding(.bottom, 8).transition(slide(from: .top)) }
+                if let recap = model.recap, !showingNew, only == nil, !searching {
+                    RecapCard(model: model, recap: recap).padding(.bottom, 8).transition(slide(from: .top))
+                }
                 if urgent && !showingNew {
                     needsYou.transition(.opacity.combined(with: .move(edge: .top)))
                 } else {
@@ -552,6 +555,10 @@ struct MenuView: View {
                     } else {
                         ForEach(running) { s in liveRow(s).transition(.opacity.combined(with: .move(edge: .top))) }
                     }
+                    if !model.queued.isEmpty && only == nil && !searching {
+                        SectionHeader(title: "Queued · starts when the limit resets").padding(.top, 4)
+                        ForEach(model.queued) { q in QueuedRow(model: model, item: q).transition(.opacity) }
+                    }
     }
 
     @ViewBuilder private func recentList(_ closed: [HistorySession]) -> some View {
@@ -663,6 +670,7 @@ struct MenuView: View {
                 if inside { hoveredRow = s.sessionId } else if hoveredRow == s.sessionId { hoveredRow = nil }
             }
             .background { if waiting { RoundedRectangle(cornerRadius: Radius.row).fill(Tone.waiting.opacity(0.08)) } }
+            .contrastBorder(waiting ? Tone.waiting : .clear)
             .animation(Motion.snappy(reduceMotion), value: s.state)
             .contextMenu {
                 Button("Reply…") { confirm = .reply(s) }.disabled(replyBlocker(s) != nil)
@@ -724,6 +732,7 @@ struct MenuView: View {
     /// The panel's cancelOperation calls this too, since a mouse click can leave no SwiftUI view focused.
     private func escape() {
         if actionsOpen { withAnimation(Motion.fast(reduceMotion)) { actionsOpen = false }; return }
+        if model.recap != nil, confirm == nil { withAnimation(Motion.spring(reduced: reduceMotion)) { model.dismissRecap() }; return }
         if confirm != nil { confirm = nil; listFocused = true; return }
         if searching { search = ""; return }
         if previewing != nil { withAnimation(Motion.snappy(reduceMotion)) { previewing = nil }; return }
@@ -903,6 +912,7 @@ struct MenuView: View {
                                                                   set: { model.setKeepAwake($0) }))
                     Divider()
                     Button("Settings…") { model.showSettings?() }
+                    Button("Send feedback…") { Feedback.open() }
                     Divider()
                     Button("Quit Agent Deck") { NSApp.terminate(nil) }
                 } label: { Image(systemName: "gearshape") }
@@ -1080,6 +1090,9 @@ struct NewSessionPanel: View {
     @State private var name = ""
     @State private var isRepo = false
     @State private var worktree = false
+    @State private var prompt = ""
+    @State private var later = false
+    @State private var keepAwake = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1104,11 +1117,29 @@ struct NewSessionPanel: View {
             }
             Text("Name").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             TextField("Optional, like fix-login", text: $name).textFieldStyle(.roundedBorder)
+            Text("First prompt").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            TextField("Optional, what Claude should start on", text: $prompt, axis: .vertical)
+                .textFieldStyle(.roundedBorder).lineLimit(1...4)
+            if let reset = model.limitHit?.resetsAt {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: $later) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Start when the limit resets, at \(Fmt.clock(reset))")
+                            Text("It waits in Queued and starts by itself").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    if later {
+                        Toggle("Keep the Mac awake until then", isOn: $keepAwake).font(.subheadline)
+                            .help("A sleeping Mac would miss the reset. The display can still sleep.")
+                    }
+                }
+                .toggleStyle(.switch).controlSize(.small)
+            }
             HStack {
-                Button { start(phone: true) } label: { Label("Start on phone", systemImage: "iphone") }
-                    .help("Opens no window here. It shows up in the Claude app a few seconds later.")
+                Button { start(phone: true) } label: { Label(later ? "Queue for phone" : "Start on phone", systemImage: "iphone") }
+                    .help(later ? "Starts in the background with phone access at the reset" : "Opens no window here. It shows up in the Claude app a few seconds later.")
                 Spacer()
-                Button { start(phone: false) } label: { Label("Open in \(TerminalApp.current.title)", systemImage: "terminal") }
+                Button { start(phone: false) } label: { Label(later ? "Queue for \(TerminalApp.current.title)" : "Open in \(TerminalApp.current.title)", systemImage: later ? "clock" : "terminal") }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }
             .disabled(folder == nil || model.working.contains("new"))
@@ -1124,9 +1155,15 @@ struct NewSessionPanel: View {
     private func start(phone: Bool) {
         guard let folder else { return }
         let w = isRepo && worktree
-        if phone { model.newOnPhone(folder: folder, name: name, worktree: w) } else { model.newInTerminal(folder: folder, name: name, worktree: w) }
+        if later && model.limitHit != nil {
+            model.queueStart(folder: folder, name: name, prompt: prompt, worktree: w, phone: phone, keepAwake: keepAwake)
+        } else if phone {
+            model.newOnPhone(folder: folder, name: name, worktree: w, prompt: prompt)
+        } else {
+            model.newInTerminal(folder: folder, name: name, worktree: w, prompt: prompt)
+        }
         isShown = false
-        name = ""
+        (name, prompt, later) = ("", "", false)
     }
 
     private func browse() {
@@ -1366,57 +1403,79 @@ struct ActionPanel: View {
     }
 }
 
+/// Three steps that tick themselves off. The second is the one that matters: answering a prompt from here.
 struct WelcomeCard: View {
     let model: AppModel
     let done: () -> Void
     @AppStorage(MenuHotkey.key) private var menuHotkey = ""
+    @AppStorage(AppModel.answeredHereKey) private var answeredHere = false
+
+    private var hooksOK: Bool { model.missingHooks.isEmpty && model.health != nil && model.health?["error"] == nil && model.approvalsOn }
+    private var doneCount: Int { [hooksOK, answeredHere, MenuHotkey(stored: menuHotkey) != nil].filter { $0 }.count }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Dot(mood: .back, percent: model.shownPercent, size: 48, extras: false)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Hi, I'm Dot").font(.body.weight(.semibold))
-                    Text("My rim is your usage limit, and my face shows what your sessions need. The tick on each bar below is how much of that window's time has passed.")
+                    HStack {
+                        Text("Hi, I'm Dot").font(.body.weight(.semibold))
+                        Spacer()
+                        Text("\(doneCount) of 3").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Text("My rim is your usage limit, and my face shows what your sessions need. ⌘K on any row shows everything you can do.")
                         .foregroundStyle(.secondary)
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
                 setup
-                Label("Press ⌘K on any row to see everything you can do", systemImage: "keyboard")
-            }
-            HStack(spacing: 8) {
-                if MenuHotkey(stored: menuHotkey) == nil {
-                    Button("Choose a shortcut…") {
+                step(answeredHere, "Answer a prompt from here") {
+                    Button("Try one") { model.sendTestPrompt() }.controlSize(.small)
+                        .help("Sends a harmless test prompt through Claude Code's hook. Nothing runs.")
+                        .disabled(!hooksOK || model.setupTest != nil && model.setupTest?.answered == .waiting)
+                }
+                step(MenuHotkey(stored: menuHotkey) != nil, "Choose a shortcut (optional)") {
+                    Button("Choose…") {
                         UserDefaults.standard.set(SettingsPage.shortcuts.rawValue, forKey: SettingsPage.key)
                         model.showSettings?()
                     }
-                    .help("Pick a key that opens this menu from any app")
+                    .controlSize(.small).help("Pick a key that opens this menu from any app")
                 }
-                Spacer()
-                Button("Got it", action: done).buttonStyle(.borderedProminent).tint(Tone.brand)
             }
-            .controlSize(.small)
+            HStack {
+                Spacer()
+                Button("Got it", action: done).buttonStyle(.borderedProminent).tint(Tone.brand).controlSize(.small)
+            }
         }
         .font(.callout)
         .fixedSize(horizontal: false, vertical: true)
         .padding(12)
         .background(RoundedRectangle(cornerRadius: Radius.row).fill(Tone.brand.opacity(0.12)))
+        .contrastBorder(Tone.brand)
+    }
+
+    private func step<B: View>(_ ok: Bool, _ title: String, @ViewBuilder button: () -> B) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? Tone.okText : .secondary)
+            Text(title).foregroundStyle(ok ? .secondary : .primary)
+            Spacer(minLength: 4)
+            if !ok { button() }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title), \(ok ? "done" : "not done yet")")
     }
 
     @ViewBuilder private var setup: some View {
         if model.health == nil {
             Label("Checking setup…", systemImage: "hourglass").foregroundStyle(.secondary)
         } else if model.missingHooks.isEmpty && model.health?["error"] == nil && !model.approvalsOn {
-            Label("Prompts stay in the terminal. Turn on answering them here in Settings.", systemImage: "info.circle")
-                .foregroundStyle(.secondary)
-        } else if model.missingHooks.isEmpty && model.health?["error"] == nil {
-            Label("All set. You can answer prompts from here.", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(Tone.okText)
+            step(false, "Turn on answering prompts here") {
+                Button("Turn on") { model.setApprovals(true) }.controlSize(.small)
+            }
+        } else if hooksOK {
+            step(true, "Hooks are working") { EmptyView() }
         } else {
-            HStack(spacing: 8) {
-                Label("Setup needs a repair before prompts can show up here.", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Tone.warnText)
+            step(false, "Setup needs a repair") {
                 Button("Repair setup") { Task { await model.repairHooks() } }.controlSize(.small)
             }
         }

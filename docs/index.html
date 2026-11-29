@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Deck</title>
+<meta name="description" content="Answer Claude Code's prompts, watch your usage limits and steer every session from your Mac's menu bar. No server, no login.">
+<style>
+/* One page: what it is, the moment that sells it (a prompt answered from the notch), what it does, and what it never sends. */
+:root {
+  --bg: #f4f4f7; --paper: #ffffff; --ink: #16171d; --muted: #5c6070; --line: #e0e1e8;
+  --brand: #6e56cf; --waiting: #cc6200; --working: #007aff; --done: #0b7d5d; --risky: #e0291f;
+  --notch: #0b0c0f; --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #101115; --paper: #191a20; --ink: #ecedf2; --muted: #9da1ae; --line: #2a2c35; --brand: #a394ff;
+          --waiting: #ff9f0a; --working: #0a84ff; --done: #2fd6a9; --risky: #ff453a; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.55 var(--font); }
+.wrap { max-width: 1080px; margin: 0 auto; padding-inline: max(20px, env(safe-area-inset-left)); }
+a { color: var(--brand); }
+h1, h2, h3 { line-height: 1.12; margin: 0; text-wrap: balance; letter-spacing: -.015em; }
+p { margin: 0; }
+code, .mono { font-family: var(--mono); font-size: .9em; }
+
+nav { display: flex; align-items: center; gap: 20px; padding-block: 18px; font-size: 15px; }
+nav .name { display: flex; align-items: center; gap: 10px; font-weight: 650; margin-right: auto; color: var(--ink); text-decoration: none; }
+nav .name img { width: 28px; height: 28px; }
+nav a:not(.name) { color: var(--muted); text-decoration: none; }
+nav a:not(.name):hover { color: var(--ink); }
+
+.hero { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 48px; align-items: center; padding-block: 40px 72px; }
+@media (max-width: 860px) { .hero { grid-template-columns: 1fr; gap: 36px; } }
+.hero h1 { font-size: clamp(2.3rem, 5vw, 3.6rem); font-weight: 750; }
+.hero .lede { margin-top: 18px; font-size: 1.15rem; color: var(--muted); max-width: 46ch; }
+.install { margin-top: 28px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.install code { background: var(--ink); color: var(--bg); padding: 12px 16px; border-radius: 10px; font-size: 15px; user-select: all; }
+.install button { font: 600 14px var(--font); padding: 11px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); cursor: pointer; }
+.install button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.small { font-size: 14px; color: var(--muted); margin-top: 12px; }
+
+/* The notch demo: an alert drops, a click allows it, it lifts away. Loops. */
+.stage { position: relative; height: 330px; border-radius: 18px; overflow: hidden;
+         background: linear-gradient(160deg, #5b6b86, #2d3547 70%); box-shadow: 0 20px 50px rgba(0,0,0,.18); }
+.stage::before { content: ""; position: absolute; inset: 0 0 auto; height: 26px; background: rgba(0,0,0,.25); }
+.notch { position: absolute; left: 50%; top: 0; width: 132px; height: 26px; margin-left: -66px; background: #000; border-radius: 0 0 10px 10px; }
+.peek { position: absolute; left: 50%; top: 0; width: min(340px, 86%); transform: translateX(-50%); background: var(--notch); color: #f2f2f7;
+        border-radius: 0 0 24px 24px; padding: 34px 16px 14px; font: 13px/1.35 var(--font); box-shadow: 0 16px 40px rgba(0,0,0,.45);
+        clip-path: inset(0 30% 92% 30% round 0 0 14px 14px); animation: drop 7s ease-in-out infinite; }
+.peek .eyebrow { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; letter-spacing: .06em; color: #ff9f0a; }
+.peek .eyebrow img { width: 30px; height: 30px; }
+.peek .title { font-weight: 600; font-size: 14px; margin-top: 2px; }
+.peek .code { margin-top: 10px; background: #16181d; border: 1px solid #2a2d33; border-radius: 9px; padding: 8px 10px; font: 12px var(--mono); color: #e1e1e6; }
+.peek .btns { display: flex; gap: 8px; margin-top: 10px; }
+.peek .btns span { flex: 1; text-align: center; padding: 7px; border-radius: 999px; background: #24262b; font-weight: 600; font-size: 12px; }
+.peek .btns span.allow { background: #f2f2f7; color: #000; animation: press 7s infinite; }
+.peek .ok { display: none; }
+.cursor { position: absolute; width: 18px; height: 18px; border-radius: 50%; background: rgba(255,255,255,.85); border: 2px solid #000;
+          left: 70%; top: 280px; animation: point 7s ease-in-out infinite; }
+@keyframes drop {
+  0%, 6% { clip-path: inset(0 30% 92% 30% round 0 0 14px 14px); opacity: 0; }
+  12% { clip-path: inset(0 0 0 0 round 0 0 24px 24px); opacity: 1; }
+  70% { clip-path: inset(0 0 0 0 round 0 0 24px 24px); opacity: 1; }
+  80%, 100% { clip-path: inset(0 30% 92% 30% round 0 0 14px 14px); opacity: 0; }
+}
+@keyframes point { 0%, 30% { left: 78%; top: 300px; opacity: 0; } 40% { opacity: 1; } 55%, 62% { left: 67%; top: 212px; opacity: 1; } 75%, 100% { left: 67%; top: 212px; opacity: 0; } }
+@keyframes press { 0%, 58% { transform: none; background: #f2f2f7; } 60% { transform: scale(.95); } 63%, 100% { background: #2fd6a9; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .peek { animation: none; clip-path: none; } .cursor { display: none; } .peek .btns span.allow { animation: none; }
+}
+
+section.band { padding-block: 64px; border-top: 1px solid var(--line); }
+.band h2 { font-size: clamp(1.7rem, 3vw, 2.3rem); font-weight: 720; }
+.band > .wrap > p.lede { color: var(--muted); margin-top: 12px; max-width: 62ch; font-size: 1.05rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 18px; margin-top: 32px; }
+.card { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: grid; gap: 10px; align-content: start; }
+.card h3 { font-size: 1.05rem; font-weight: 650; }
+.card p { color: var(--muted); font-size: 15px; }
+.card img { width: 100%; height: auto; border-radius: 10px; display: block; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: center; margin-top: 36px; }
+.pair + .pair { margin-top: 56px; }
+@media (max-width: 860px) { .pair { grid-template-columns: 1fr; gap: 20px; } }
+.pair img { width: 100%; max-width: 420px; height: auto; display: block; border-radius: 12px; justify-self: center; box-shadow: 0 10px 30px rgba(0,0,0,.14); }
+.pair img.wide { max-width: 100%; }
+.pair h3 { font-size: 1.35rem; font-weight: 700; }
+.pair p { color: var(--muted); margin-top: 10px; }
+.pair ul { margin: 12px 0 0; padding-left: 20px; color: var(--muted); display: grid; gap: 4px; }
+
+.moods { display: flex; flex-wrap: wrap; gap: 22px; margin-top: 28px; }
+.moods figure { margin: 0; display: grid; justify-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+.moods img { width: 72px; height: 72px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.tablebox { margin-top: 28px; overflow-x: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; }
+th, td { text-align: left; padding: 11px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+kbd { font: 13px var(--mono); padding: 2px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); white-space: nowrap; }
+
+footer { padding-block: 48px 64px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; display: grid; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav aria-label="Main">
+    <a class="name" href="#"><img src="img/dot-idle.png" alt="">Agent Deck</a>
+    <a href="#features">Features</a>
+    <a href="#privacy">Privacy</a>
+    <a href="#keys">Keys</a>
+    <a href="https://github.com/aadilkadiwal/agent-deck">GitHub</a>
+  </nav>
+
+  <header class="hero">
+    <div>
+      <h1>Answer Claude Code without leaving what you're doing.</h1>
+      <p class="lede">Prompts, usage limits and every running session in your Mac's menu bar. Dot, its face, drops from the notch when a session needs you. No server, no login.</p>
+      <div class="install">
+        <code id="cmd">npx agent-deck</code>
+        <button type="button" id="copy">Copy</button>
+      </div>
+      <p class="small">macOS 14 or later, Claude Code, and the Xcode Command Line Tools. It builds on your Mac, so there's nothing unsigned to download. Open source, MIT.</p>
+    </div>
+    <div class="stage" role="img" aria-label="An alert drops from the notch asking to run npm run lint; a click on Allow answers it.">
+      <div class="notch"></div>
+      <div class="peek">
+        <div class="eyebrow"><img src="img/dot-needs.png" alt="">WAITING FOR YOU</div>
+        <div class="title">storefront wants to run Bash</div>
+        <div class="code">npm run lint</div>
+        <div class="btns"><span>Deny</span><span>For this session</span><span class="allow">Allow</span></div>
+      </div>
+      <div class="cursor"></div>
+    </div>
+  </header>
+</div>
+
+<section class="band" id="features">
+  <div class="wrap">
+    <h2>Everything that needs you, first</h2>
+    <p class="lede">Agent Deck reads what Claude Code already writes and answers through Claude Code's own hooks. The terminal still asks too, and whichever you answer first counts.</p>
+
+    <div class="pair">
+      <img src="img/new-risky.png" alt="A risky prompt card: rm -rf dist, with what it will delete and whether git can bring it back.">
+      <div>
+        <h3>Prompts as cards, risky ones caught</h3>
+        <p>Permissions, questions and plans show up in the menu and as alerts with buttons. ⌘⏎ allows, ⌘⌫ denies. Deleting folders, force-pushing, reading secrets, publishing, deploying and uploading are marked risky: Deny is the main button and allowing takes a click.</p>
+        <ul>
+          <li>"What will this do?" counts what a delete would remove and whether git can bring it back, without running it.</li>
+          <li>Add your own words to treat as risky, like <code>prod-db</code>.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="pair">
+      <div>
+        <h3>While you were away</h3>
+        <p>Come back after ten minutes and the menu opens on a recap: which session finished, how long it took, what it changed and its commits, which one waited on you and for how long, and what's still working.</p>
+      </div>
+      <img src="img/new-recap.png" alt="The menu with a While you were away card listing three sessions.">
+    </div>
+
+    <div class="pair">
+      <img src="img/new-peek-stuck.png" alt="An alert: Looks stuck, the same command failed three times in nine minutes.">
+      <div>
+        <h3>Looks stuck</h3>
+        <p>When a session runs the same command and gets the same error three times running, you hear about it once, with Show, Reply and Ignore. A loop can burn an hour of your limit while you're not looking.</p>
+      </div>
+    </div>
+
+    <div class="pair">
+      <div>
+        <h3>Limits you won't run into by surprise</h3>
+        <p>Your 5-hour and weekly limits as slim bars, with a tick for how much of the window has gone and a forecast of when you'll run out at this pace. Dot's rim is the same meter in the menu bar.</p>
+        <p>Out of limit? Queue the next session and it starts by itself when the limit resets.</p>
+      </div>
+      <img src="img/new-queued.png" alt="The menu at 100% with a queued session that starts at the reset.">
+    </div>
+
+    <div class="grid">
+      <div class="card"><img src="img/new-approvals.png" alt="The Approvals table in the Details window."><h3>Approvals log</h3><p>Every answer for 30 days: what was asked, what you said, where you said it and how long it waited. Export as CSV.</p></div>
+      <div class="card"><img src="img/new-timeline.png" alt="A session timeline with lanes for reading, editing, commands, agents and waits."><h3>Session timeline</h3><p>See the shape of a session at a glance, and where it sat waiting on you. Click to jump to that moment.</p></div>
+      <div class="card"><img src="img/new-settings-health.png" alt="Settings, Health: each setup step marked working."><h3>Test my setup</h3><p>Sends a harmless prompt through the real hook and shows each step that worked. Report a problem fills in a GitHub issue you read first.</p></div>
+    </div>
+
+    <div class="grid">
+      <div class="card"><h3>Reply and phone</h3><p>Type a follow-up into a session, open it on the Claude phone app, compact or clear it, in iTerm and in tmux in any terminal.</p></div>
+      <div class="card"><h3>Shortcuts, Focus and a widget</h3><p>Shortcuts actions for usage and sessions, a Focus filter for which projects can alert you, and a desktop widget.</p></div>
+      <div class="card"><h3>History you can clean up</h3><p>Search, preview and resume old sessions, and delete one with everything Claude Code kept for it. Undo puts it back.</p></div>
+    </div>
+
+    <div class="moods" aria-label="Dot's moods">
+      <figure><img src="img/dot-idle.png" alt=""><figcaption>Calm</figcaption></figure>
+      <figure><img src="img/dot-working.png" alt=""><figcaption>Working</figcaption></figure>
+      <figure><img src="img/dot-needs.png" alt=""><figcaption>Needs you</figcaption></figure>
+      <figure><img src="img/dot-risky.png" alt=""><figcaption>Risky</figcaption></figure>
+      <figure><img src="img/dot-done.png" alt=""><figcaption>Done</figcaption></figure>
+      <figure><img src="img/dot-runsout.png" alt=""><figcaption>Running out</figcaption></figure>
+      <figure><img src="img/dot-reached.png" alt=""><figcaption>Out of limit</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="privacy">
+  <div class="wrap">
+    <h2>What leaves your Mac</h2>
+    <p class="lede">Agent Deck has no server and no account. It reads files Claude Code already writes on your Mac and runs normal <code>claude</code> commands. This is the whole list of what goes over the network.</p>
+    <div class="tablebox">
+      <table>
+        <thead><tr><th>Where</th><th>When</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td>status.claude.com</td><td>Every few minutes, only while a session works or the menu is open</td><td>To tell you when Claude itself is having problems. Off in Settings.</td></tr>
+          <tr><td>Anthropic's usage endpoint</td><td>Every 10 minutes, only when no Claude Code on this Mac is sending the numbers</td><td>So limit warnings still come when this Mac is quiet. With your own login.</td></tr>
+          <tr><td>GitHub</td><td>When you check for updates</td><td><code>git fetch</code> in the folder it was built from.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="keys">
+  <div class="wrap">
+    <h2>Keys</h2>
+    <p class="lede">The only key that works outside Agent Deck is the one you record to open the menu. Everything else works inside the menu.</p>
+    <div class="tablebox">
+      <table>
+        <tbody>
+          <tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>⏎</kbd></td><td>Move, then open a session or show a prompt in its terminal</td></tr>
+          <tr><td><kbd>⌘⏎</kbd> <kbd>⌘⌫</kbd></td><td>Allow or deny the selected prompt (risky ones need a click to allow)</td></tr>
+          <tr><td><kbd>1</kbd>–<kbd>4</kbd></td><td>Pick an answer to a question</td></tr>
+          <tr><td><kbd>⌘K</kbd></td><td>Everything you can do with the selected row</td></tr>
+          <tr><td><kbd>M</kbd> <kbd>P</kbd> <kbd>C</kbd> <kbd>K</kbd> <kbd>R</kbd></td><td>Reply, phone, compact, clear, rename the selected session</td></tr>
+          <tr><td><kbd>⌘.</kbd></td><td>Stop the selected session</td></tr>
+          <tr><td><kbd>⌘1</kbd> <kbd>⌘2</kbd> <kbd>⌘F</kbd> <kbd>⌘N</kbd></td><td>Running, Recent, search, new session</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<div class="wrap">
+  <footer>
+    <p>Agent Deck is an independent, open-source app for Claude Code. It isn't made or endorsed by Anthropic.</p>
+    <p>Pictures are renders of the app with sample sessions. <a href="design.html">A tour of every screen</a> · <a href="https://github.com/aadilkadiwal/agent-deck">Source and issues</a></p>
+  </footer>
+</div>
+
+<script>
+document.getElementById("copy").addEventListener("click", async (e) => {
+  try { await navigator.clipboard.writeText(document.getElementById("cmd").textContent); e.target.textContent = "Copied"; }
+  catch { getSelection().selectAllChildren(document.getElementById("cmd")); }
+  setTimeout(() => { e.target.textContent = "Copy"; }, 1600);
+});
+</script>
+</body>
+</html>

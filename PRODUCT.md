@@ -25,11 +25,14 @@ Agent Deck controls sessions instead of only showing numbers. It answers Claude 
 - Lives in the menu bar; the dropdown is opened dozens of times a day, usually for a few seconds.
 - The terminal (iTerm) is the main workspace; the pinned panel floats above it.
 - Prompts also stay in the terminal: whichever is answered first wins.
-- Keyboard first: ⌘K, ↑↓, ⏎, ⌘⏎, letter keys, global ⌃⌥A / ⌃⌥D and an optional global shortcut to open the menu.
+- Keyboard first: ⌘K, ↑↓, ⏎, ⌘⏎, ⌘⌫, letter keys, and an optional global shortcut to open the menu (off until recorded).
 
 ## Capabilities and Constraints
 
 - Data sources: `~/.claude/sessions/*.json`, `claude agents --json`, transcripts under `~/.claude/projects`, the status line JSON (via a tap script), Claude Code hook events.
+- Agent Deck's own files in `~/.claude/agent-deck`: the approvals log and the widget snapshot.
+- No feature calls a model or spends money; everything is worked out on the Mac.
+- Typing into sessions works in iTerm and in tmux panes.
 - Typing into a session only happens when it's idle (or for immediate commands), never into a draft or a pending question.
 - Deletes go to the Trash with Undo.
 - Risky shell commands (pattern heuristic) can't be allowed with a shortcut or a notification button.

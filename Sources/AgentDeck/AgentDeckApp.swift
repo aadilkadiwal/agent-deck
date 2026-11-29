@@ -10,6 +10,7 @@ struct AgentDeckApp: App {
     init() {
         let model = AppModel()
         _model = State(initialValue: model)
+        Intents.model = model
         StatusMenu.install(model)
     }
 
@@ -32,6 +33,10 @@ struct AgentDeckApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if urls.contains(where: { $0.scheme == "agentdeck" }) { MainActor.assumeIsolated { StatusMenu.open() } }
+    }
 }
 
 struct BarLabel: View {
@@ -252,6 +257,7 @@ private final class StatusTarget: NSObject {
         menu.addItem(item("New session…") { [weak self] in self?.model?.startNewSession = true; StatusMenu.open() })
         menu.addItem(item("View details…") { [weak self] in self?.model?.showDetails?(.sessions) })
         menu.addItem(item("Settings…") { [weak self] in self?.model?.showSettings?() })
+        menu.addItem(item("Send feedback…") { Feedback.open() })
         menu.addItem(.separator())
         menu.addItem(item("Quit Agent Deck") { NSApp.terminate(nil) })
         self.menu = menu

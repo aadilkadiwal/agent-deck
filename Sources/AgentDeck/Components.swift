@@ -1,4 +1,5 @@
 import AgentDeckCore
+import AppKit
 import SwiftUI
 
 struct SectionHeader: View {
@@ -125,7 +126,10 @@ struct EntryField: View {
             .textFieldStyle(.roundedBorder)
             .focused($focused)
             .onSubmit { submit() }
-            .onAppear { text = initial; focused = true }
+            .onAppear { text = initial }
+            // A pass later: set while the field is still being inserted, the focus doesn't take, and
+            // letters would fall through to the row keys (P toggles the phone).
+            .task { focused = true }
         Button("Cancel") { done(nil) }
         Button(button) { submit() }.keyboardShortcut(.defaultAction)
             .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -204,6 +208,20 @@ struct ActivityLine: View {
         let timed = s.state == .busy && model.busySince[s.sessionId] != nil
         let status = Self.isShown(s, model) ? [doing ?? (timed ? nil : Self.stateText(s)), agents].compactMap { $0 }.joined(separator: " · ") : ""
         let tint: Color = s.state == .blocked && !s.isLeftover ? Tone.warnText : .secondary
+        // Stuck gets its own line, so it never squeezes out the folder or the timer.
+        if s.state == .busy, let st = model.stuck[s.sessionId] {
+            VStack(alignment: .leading, spacing: 1) {
+                line(s, status: status, tint: tint, timed: timed)
+                Text("Looks stuck · same error \(st.times)×")
+                    .font(.subheadline).foregroundStyle(Tone.warnText).lineLimit(1)
+                    .help("\(st.command) failed the same way \(st.times) times in \(max(1, Int(st.last.timeIntervalSince(st.first) / 60))) min\n\(st.error)")
+            }
+        } else {
+            line(s, status: status, tint: tint, timed: timed)
+        }
+    }
+
+    @ViewBuilder private func line(_ s: LiveSession, status: String, tint: Color, timed: Bool) -> some View {
         // The folder gives way first, so the status and its timer stay readable.
         HStack(spacing: 0) {
             if let prefix {
@@ -248,6 +266,7 @@ struct Callout<Content: View>: View {
         HStack(alignment: alignment, spacing: 8) { content }
             .padding(8)
             .background(RoundedRectangle(cornerRadius: Radius.row).fill(tint.opacity(0.12)))
+            .contrastBorder(tint)
     }
 }
 
@@ -409,4 +428,117 @@ extension LiveSession {
     /// Asks before ending work in progress: a working or waiting session, or one that's also on the phone.
     /// An idle session or a leftover stops at once, since Recent brings it back.
     var stopAsksFirst: Bool { !isLeftover && (state != .idle || isOnPhone) }
+}
+
+struct RecapCard: View {
+    let model: AppModel
+    let recap: Recap
+    @State private var all = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let shown = 4
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("While you were away · \(Fmt.duration(recap.away))").font(.callout.weight(.semibold))
+                Spacer()
+                Button("Got it") { withAnimation(Motion.spring(reduced: reduceMotion)) { model.dismissRecap() } }
+                    .controlSize(.small).help("Esc does the same")
+            }
+            ForEach(all ? recap.lines : Array(recap.lines.prefix(Self.shown))) { line in
+                Button { model.openSession(id: line.id) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: symbol(line.kind)).font(.system(size: 11, weight: .semibold)).foregroundStyle(color(line.kind))
+                            .frame(width: 14).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(line.name).font(.callout.weight(.medium)).lineLimit(1)
+                            Text(line.text).font(.subheadline).foregroundStyle(line.kind == .waiting ? Tone.warnText : .secondary)
+                                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(line.kind == .working ? "Show its window" : "Show it")
+                .accessibilityLabel("\(line.name), \(line.text)")
+            }
+            if recap.lines.count > Self.shown {
+                Button(all ? "Show fewer" : "And \(recap.lines.count - Self.shown) more") { withAnimation(Motion.snappy(reduceMotion)) { all.toggle() } }
+                    .buttonStyle(.link).font(.subheadline)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: Radius.row).fill(Tone.brand.opacity(0.12)))
+        .contrastBorder(Tone.brand)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func symbol(_ k: Recap.Line.Kind) -> String {
+        switch k { case .finished: "checkmark.circle.fill"; case .waiting: "hand.raised.fill"; case .working: "ellipsis.circle.fill" }
+    }
+    private func color(_ k: Recap.Line.Kind) -> Color {
+        switch k { case .finished: Tone.done; case .waiting: Tone.waiting; case .working: Tone.working }
+    }
+}
+
+/// A session waiting for the limit to reset. The dashed dot means "not started", so it never reads as a status.
+struct QueuedRow: View {
+    let model: AppModel
+    let item: QueuedStart
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle().strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [2, 2])).frame(width: 9, height: 9)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(item.name.isEmpty ? Fmt.folderTitle(item.folder) : item.name).font(.body.weight(.medium)).lineLimit(1)
+                    if item.phone { Image(systemName: "iphone").font(.system(size: 12)).foregroundStyle(.secondary) }
+                }
+                TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                    let left = item.at.timeIntervalSince(ctx.date)
+                    Text(left > 0 ? "Starts at \(Fmt.clock(item.at)) · in \(Fmt.duration(left))" : "Starting as soon as the limit is back")
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if !item.prompt.isEmpty {
+                    Text("“\(item.prompt)”").font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                }
+            }
+            .help(item.folder)
+            Spacer(minLength: 4)
+            Button("Cancel") { model.cancelQueued(item.id) }.controlSize(.small)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+enum Feedback {
+    static let repo = "https://github.com/aadilkadiwal/agent-deck"
+
+    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
+
+    /// A new GitHub issue with the version filled in. Nothing is sent until you submit it there.
+    static func open(title: String = "Feedback: ", body: String? = nil, label: String = "feedback") {
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let text = body ?? "What happened, or what would you like?\n\n\n---\nAgent Deck \(version) · macOS \(os.majorVersion).\(os.minorVersion)"
+        var c = URLComponents(string: repo + "/issues/new")!
+        c.queryItems = [.init(name: "title", value: title), .init(name: "labels", value: label), .init(name: "body", value: String(text.prefix(6000)))]
+        if let url = c.url { NSWorkspace.shared.open(url) }
+    }
+}
+
+extension View {
+    /// With Increase Contrast on, tinted surfaces also get a solid edge, since a faint tint alone can disappear.
+    func contrastBorder(_ tint: Color, radius: CGFloat = Radius.row) -> some View { modifier(ContrastBorder(tint: tint, radius: radius)) }
+}
+
+private struct ContrastBorder: ViewModifier {
+    let tint: Color
+    let radius: CGFloat
+    @Environment(\.colorSchemeContrast) private var contrast
+    func body(content: Content) -> some View {
+        content.overlay { if contrast == .increased { RoundedRectangle(cornerRadius: radius).strokeBorder(tint, lineWidth: 1.5) } }
+    }
 }

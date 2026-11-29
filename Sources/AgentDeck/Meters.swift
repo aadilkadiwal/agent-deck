@@ -111,9 +111,14 @@ enum Tone {
     static let riskText = adaptive(light: (0.79, 0.11, 0.08), dark: (1.0, 0.41, 0.38))
     static let okText = done
 
+    /// Increase Contrast gets deeper colours on light and brighter ones on dark.
     static func adaptive(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
-            let c = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            let match = appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua])
+            let isDark = match == .darkAqua || match == .accessibilityHighContrastDarkAqua
+            var c = isDark ? dark : light
+            if match == .accessibilityHighContrastAqua { c = (c.0 * 0.78, c.1 * 0.78, c.2 * 0.78) }
+            if match == .accessibilityHighContrastDarkAqua { c = (c.0 + (1 - c.0) * 0.3, c.1 + (1 - c.1) * 0.3, c.2 + (1 - c.2) * 0.3) }
             return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
         })
     }
