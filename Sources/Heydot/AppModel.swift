@@ -62,7 +62,6 @@ final class AppModel {
     private(set) var typingBlockers: [String: String] = [:]
     var banner: Banner?
     private(set) var retentionDays: Int
-    private(set) var refreshing = false
     private(set) var storage: StorageSummary?
     private(set) var approvals: [ApprovalRequest] = []
     /// Answered cards stay a moment to show what was sent, then leave.
@@ -81,7 +80,7 @@ final class AppModel {
     private(set) var branches: [String: String] = [:]
     private(set) var context: [String: ContextReading] = [:]
     private(set) var accountStatus: AccountUsage.Result?
-    /// `hook.py check`: "ok" / "missing" / "absent" per agent, plus hookScript and statusLine.
+    /// `hook.py check`: "ok" or "missing" for the Claude Code hooks and the status line.
     private(set) var health: [String: Any]?
     private(set) var notificationsOff = false
     var menuOpen = false {
@@ -153,34 +152,7 @@ final class AppModel {
             UserDefaults.standard.set(true, forKey: "didSetLoginDefault")
             try? SMAppService.mainApp.register()
         }
-        notifier.onOpen = { [weak self] id in self?.openSession(id: id) }
-        notifier.onAnswer = { [weak self] id, answer in self?.answerFromNotification(id, answer) }
-        notifier.onSwitch = { [weak self] in self?.switchToSonnet() }
-        notifier.onDecide = { [weak self] id, answer in self?.answer(id, answer) }
-        notifier.onReview = { StatusMenu.open() }
-        notifier.peek = { [weak self] alert in
-            // With the dropdown open the prompt is already there as a card: just the sound.
-            if self?.menuOpen == true, alert.kind == .needs || alert.kind == .risky {
-                if !alert.quiet { NSSound(named: alert.kind.sound)?.play() }
-                return true
-            }
-            return Peek.show(alert, percent: self?.shownPercent)
-        }
-        notifier.lastReply = { [weak self] sid in await self?.lastReplyLine(sid) }
-        notifier.hasApproval = { [weak self] sid in self?.approvals.contains { $0.sessionId == sid } ?? false }
-        // The Done alert already says how long it took, so only the counts.
-        notifier.awayLine = { [weak self] sid in
-            defer { self?.away[sid] = nil }
-            return self?.away[sid]?.counts
-        }
-        notifier.canReply = { [weak self] sid in
-            guard let s = self?.live.first(where: { $0.sessionId == sid }) else { return false }
-            return s.kind == .interactive && self?.typingBlockers[sid] == nil
-        }
-        notifier.onReply = { [weak self] sid in
-            self?.replyTarget = sid
-            StatusMenu.open()
-        }
+        notifier.model = self
         hotkeys.onMenu = { StatusMenu.toggle() }
         menuHotkeyFailed = !hotkeys.setMenuKey(MenuHotkey.current)
         UserDefaults.standard.register(defaults: [Self.approvalsKey: true, Self.statusKey: true])
@@ -476,12 +448,6 @@ final class AppModel {
             notifier.usageChanged(u, forecast: forecast, note: usageNote, canSwitch: switchCandidates.count)
         }
         if !continueQueue.isEmpty, limitHit == nil { await continueQueued() }
-    }
-
-    func refreshNow() async {
-        refreshing = true
-        defer { refreshing = false }
-        await refresh(history: true, agents: true)
     }
 
     func refreshHistory() async {
@@ -919,8 +885,35 @@ final class AppModel {
         notifier.approvalDone(id)
     }
 
+    // MARK: Alerts
+
+    /// With the dropdown open the prompt is already there as a card: just the sound.
+    func peek(_ alert: PeekAlert) -> Bool {
+        if menuOpen, alert.kind == .needs || alert.kind == .risky {
+            if !alert.quiet { NSSound(named: alert.kind.sound)?.play() }
+            return true
+        }
+        return Peek.show(alert, percent: shownPercent)
+    }
+
+    func canReply(_ sid: String) -> Bool {
+        guard let s = live.first(where: { $0.sessionId == sid }) else { return false }
+        return s.kind == .interactive && typingBlockers[sid] == nil
+    }
+
+    func replyFromAlert(_ sid: String) {
+        replyTarget = sid
+        StatusMenu.open()
+    }
+
+    /// The Done alert already says how long it took, so only the counts. Read once, then cleared.
+    func takeAwayCounts(_ sid: String) -> String? {
+        defer { away[sid] = nil }
+        return away[sid]?.counts
+    }
+
     // A notification posted before its category changed can still carry an Allow button.
-    private func answerFromNotification(_ id: Int, _ a: ApprovalAnswer) {
+    func answerFromNotification(_ id: Int, _ a: ApprovalAnswer) {
         if case .allow = a, approvals.first(where: { $0.id == id })?.risk != nil { openPrompt(id); return }
         answer(id, a)
     }
@@ -981,17 +974,8 @@ final class AppModel {
     }
 
     private static func python(_ args: String...) async -> String? {
-        await Task.detached {
-            let p = Process(), out = Pipe()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-            p.arguments = args
-            p.standardOutput = out
-            p.standardError = FileHandle.nullDevice
-            guard (try? p.run()) != nil else { return nil }
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
-            return p.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
-        }.value
+        guard let r = try? await Subprocess.run(URL(fileURLWithPath: "/usr/bin/python3"), args, timeout: 60), r.status == 0 else { return nil }
+        return String(decoding: r.output, as: UTF8.self)
     }
 
     private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
@@ -1033,14 +1017,6 @@ enum Fmt {
         return Fmt.span(now.timeIntervalSince(d)) + " ago"
     }
 
-    // Templates, not fixed formats, so the 24-hour setting is followed.
-    private static let time = formatter("jmm"), dayTime = formatter("EEEjmm")
-    private static func formatter(_ template: String) -> DateFormatter {
-        let f = DateFormatter()
-        f.setLocalizedDateFormatFromTemplate(template)
-        return f
-    }
-
     static func resets(_ d: Date?) -> String {
         guard let d else { return "" }
         return d <= Date() ? "reset" : "resets " + clock(d)
@@ -1053,11 +1029,11 @@ enum Fmt {
     }
 
     static func clock(_ d: Date) -> String {
-        (Calendar.current.isDateInToday(d) ? time : dayTime).string(from: d)
+        Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened) : d.formatted(.dateTime.weekday().hour().minute())
     }
 
     static func hour(_ h: Int) -> String {
-        Calendar.current.date(bySettingHour: h, minute: 0, second: 0, of: Date()).map(time.string) ?? "\(h):00"
+        Calendar.current.date(bySettingHour: h, minute: 0, second: 0, of: Date())?.formatted(date: .omitted, time: .shortened) ?? "\(h):00"
     }
 
     static func duration(_ t: TimeInterval) -> String {

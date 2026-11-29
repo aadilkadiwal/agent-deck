@@ -28,40 +28,26 @@ public struct LiveSession: Identifiable, Equatable, Sendable {
 
 public enum LiveSessions {
     static func parsePidFile(_ data: Data) -> LiveSession? {
-        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let sid = o["sessionId"] as? String, let cwd = o["cwd"] as? String else { return nil }
-        var s = LiveSession(
-            sessionId: sid,
-            pid: (o["pid"] as? NSNumber)?.int32Value,
-            cwd: cwd,
-            name: (o["name"] as? String) ?? String(sid.prefix(8)),
-            kind: (o["kind"] as? String) == "interactive" ? .interactive : .background,
-            state: o["waitingFor"] is String ? .blocked : mapState(status: o["status"] as? String, state: nil),
-            startedAt: date(ms: o["startedAt"]),
-            bridgeSessionId: o["bridgeSessionId"] as? String,
-            nameIsDerived: (o["nameSource"] as? String) == "derived" || (o["name"] as? String ?? String(sid.prefix(8))) == String(sid.prefix(8))
-        )
-        s.waitingFor = o["waitingFor"] as? String
+        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        var s = session(o, state: o["waitingFor"] is String ? .blocked : mapState(status: o["status"] as? String, state: nil),
+                        bridge: o["bridgeSessionId"] as? String)
+        s?.waitingFor = o["waitingFor"] as? String
         return s
     }
 
     /// Parses `claude agents --json`, which also lists background sessions that have no pid file.
     static func parseAgents(_ data: Data) -> [LiveSession] {
         guard let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
-        return arr.compactMap { o in
-            guard let sid = o["sessionId"] as? String, let cwd = o["cwd"] as? String else { return nil }
-            return LiveSession(
-                sessionId: sid,
-                pid: (o["pid"] as? NSNumber)?.int32Value,
-                cwd: cwd,
-                name: (o["name"] as? String) ?? String(sid.prefix(8)),
-                kind: (o["kind"] as? String) == "interactive" ? .interactive : .background,
-                state: mapState(status: o["status"] as? String, state: o["state"] as? String),
-                startedAt: date(ms: o["startedAt"]),
-                bridgeSessionId: nil,
-                nameIsDerived: o["name"] == nil || (o["name"] as? String) == String(sid.prefix(8))
-            )
-        }
+        return arr.compactMap { session($0, state: mapState(status: $0["status"] as? String, state: $0["state"] as? String), bridge: nil) }
+    }
+
+    private static func session(_ o: [String: Any], state: LiveSession.State, bridge: String?) -> LiveSession? {
+        guard let sid = o["sessionId"] as? String, let cwd = o["cwd"] as? String else { return nil }
+        let short = String(sid.prefix(8)), name = o["name"] as? String ?? short
+        return LiveSession(sessionId: sid, pid: (o["pid"] as? NSNumber)?.int32Value, cwd: cwd, name: name,
+                           kind: (o["kind"] as? String) == "interactive" ? .interactive : .background, state: state,
+                           startedAt: date(ms: o["startedAt"]), bridgeSessionId: bridge,
+                           nameIsDerived: (o["nameSource"] as? String) == "derived" || name == short)
     }
 
     /// `status` (busy/idle) is what the process reports about itself, so it wins over the

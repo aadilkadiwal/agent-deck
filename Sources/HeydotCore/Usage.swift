@@ -130,12 +130,9 @@ public enum AccountUsage {
 
     static func parse(_ data: Data) -> UsageSnapshot? {
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let plain = ISO8601DateFormatter()
         var windows: [LimitWindow] = UsageSnapshot.order.compactMap { key in
             guard let w = o[key] as? [String: Any], let pct = (w["utilization"] as? NSNumber)?.doubleValue else { return nil }
-            let reset = (w["resets_at"] as? String).flatMap { iso.date(from: $0) ?? plain.date(from: $0) }
+            let reset = (w["resets_at"] as? String).flatMap(Date.iso)
             return LimitWindow(key: key, usedPercent: min(max(pct, 0), 100), resetsAt: reset)
         }
         guard !windows.isEmpty else { return nil }

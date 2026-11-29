@@ -75,13 +75,6 @@ public enum TerminalApp: String, CaseIterable, Identifiable, Sendable {
 enum Terminals {
     static let terminalBundleId = "com.apple.Terminal"
 
-    /// Blocks the main thread while tmux answers (at most a few seconds); prefer the async form.
-    @MainActor
-    static func focus(pid: Int32, cwd: String) -> Bool {
-        let tty = SessionWindow.tty(of: pid)
-        return focus(pid: pid, tty: tty, tmux: tty.flatMap { selectTmuxPane(tty: $0) }, cwd: cwd)
-    }
-
     @MainActor
     static func focus(pid: Int32, cwd: String) async -> Bool {
         let tty = SessionWindow.tty(of: pid)
