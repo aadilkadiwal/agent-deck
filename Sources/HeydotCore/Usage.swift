@@ -83,10 +83,18 @@ public struct UsageSnapshot: Equatable, Sendable {
 }
 
 public enum ClaudeAccount {
+    private final class Last: @unchecked Sendable { let lock = NSLock(); var stamp: Date?; var account: String? }
+    private static let last = Last()
+
+    /// Asked every few seconds; ~/.claude.json is hundreds of KB, so it's parsed again only when it changes.
     public static func current() -> String? {
         let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude.json")
+        let stamp = (try? config.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        last.lock.lock(); defer { last.lock.unlock() }
+        if let stamp, stamp == last.stamp { return last.account }
         let o = (try? Data(contentsOf: config)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        return (o?["oauthAccount"] as? [String: Any])?["accountUuid"] as? String
+        (last.stamp, last.account) = (stamp, (o?["oauthAccount"] as? [String: Any])?["accountUuid"] as? String)
+        return last.account
     }
 }
 

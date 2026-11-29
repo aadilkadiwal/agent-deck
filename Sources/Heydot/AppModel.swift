@@ -69,11 +69,13 @@ struct Banner: Identifiable, Equatable {
     let id = UUID()
     let text: String
     var isError = false
+    /// Guidance shown as a warning ("allowing it takes a click"), not a failure: left out of Report a problem.
+    var hint = false
     var blocking = false
     var actionTitle: String?
     var action: (@MainActor () -> Void)?
-    let shownAt = Date()
-    var lifetime: Double { action == nil ? 4 : 8 }
+    /// Something to undo stays half a minute; the countdown pauses while the pointer is on it or the menu is closed.
+    var lifetime: Double { action == nil ? 4 : 30 }
     static func == (a: Banner, b: Banner) -> Bool { a.id == b.id }
 }
 
@@ -89,7 +91,7 @@ final class AppModel {
     private(set) var typingBlockers: [String: String] = [:]
     var banner: Banner? {
         // Kept for Report a problem: what went wrong in this run, newest last.
-        didSet { if let b = banner, b.isError, b != oldValue { recentErrors = Array((recentErrors + ["\(Fmt.clock(Date())) \(b.text)"]).suffix(20)) } }
+        didSet { if let b = banner, b.isError, !b.hint, b != oldValue { recentErrors = Array((recentErrors + ["\(Fmt.clock(Date())) \(b.text)"]).suffix(20)) } }
     }
     private(set) var retentionDays: Int
     private(set) var storage: StorageSummary?
@@ -98,6 +100,8 @@ final class AppModel {
     private(set) var outcomes: [Int: ApprovalAnswer] = [:]
     private(set) var activity: [String: Activity] = [:]
     private(set) var away: [String: Away] = [:]
+    /// The same counts for the current task, from when the session started working: opening the menu doesn't reset these.
+    @ObservationIgnored private var taskCounts: [String: Away] = [:]
     /// Replies typed while a session was working; each goes out when that session is idle again.
     private(set) var queuedReplies: [String: String] = [:]
     /// Set by Reply on a Done alert; the dropdown opens with the reply field on that row.
@@ -114,6 +118,11 @@ final class AppModel {
     private(set) var health: [String: Any]?
     private(set) var notificationsOff = false
     private(set) var log: [LogEntry] = []
+    /// Each session's permission mode as its hooks last reported it.
+    private(set) var modes: [String: String] = [:]
+    /// Conversations that ended in /clear: the session carried on under a new id with the same name.
+    private(set) var beforeClear = Set<String>()
+    private(set) var deletedItems: [DeletedItem] = []
     private(set) var stuck: [String: Stuck] = [:]
     private(set) var queued: [QueuedStart] = QueuedStart.load()
     private(set) var recap: Recap?
@@ -176,11 +185,13 @@ final class AppModel {
     private var reminded = Set<String>()
     private var blockedSince: [String: Date] = [:]
     private let activityLog: ActivityLog
+    private let recentlyDeleted: RecentlyDeleted
     private var lastLooked = Date()
     private var finishes: [String: Finish] = [:]
     private var lastStuckCheck = Date.distantPast
     private var alertedStuck: [String: String] = [:]
     private var ignoredStuck: [String: String] = [:]
+    private var stuckSizes: [String: Int] = [:]
     private var ticks = 0
     private var testProcess: Task<Void, Never>?
     @ObservationIgnored private(set) var recentErrors: [String] = []
@@ -195,6 +206,7 @@ final class AppModel {
         scanner = HistoryScanner(paths: paths)
         usageLog = UsageLog(paths: paths)
         activityLog = ActivityLog(paths: paths)
+        recentlyDeleted = RecentlyDeleted(paths: paths)
         cli = ClaudeCLI.locate().map { ClaudeCLI(executable: $0, paths: paths) }
         retentionDays = ClaudeSettings.retentionDays(paths)
         samples = usageLog.load()
@@ -230,9 +242,13 @@ final class AppModel {
             }
         }
         notifier.askForFocusStatus()
-        let activityLog = self.activityLog
-        Task { log = await Task.detached { activityLog.load() }.value }
+        let activityLog = self.activityLog, recentlyDeleted = self.recentlyDeleted
+        Task {
+            log = await Task.detached { activityLog.load() }.value
+            deletedItems = await Task.detached { recentlyDeleted.load() }.value
+        }
         updateAwake()
+        syncHookScript()
         Task { await refresh(history: true, agents: true) }
     }
 
@@ -382,7 +398,9 @@ final class AppModel {
 
     private func updateRecentFolders() {
         var seen = Set<String>(), folders: [String] = []
-        for cwd in live.map(\.cwd) + history.map(\.cwd) where folders.count < 8 {
+        // A Claude Code worktree (<project>/.claude/worktrees/<name>) counts as its project, so it never shows up as a look-alike chip.
+        for path in live.map(\.cwd) + history.map(\.cwd) where folders.count < 8 {
+            let cwd = path.range(of: "/.claude/worktrees/").map { String(path[..<$0.lowerBound]) } ?? path
             if seen.insert(cwd).inserted && FileManager.default.fileExists(atPath: cwd) { folders.append(cwd) }
         }
         if folders != recentFolders { recentFolders = folders }
@@ -436,6 +454,10 @@ final class AppModel {
             live = next
             activity = activity.filter { id, _ in next.contains { $0.sessionId == id } }
             away = away.filter { id, _ in next.contains { $0.sessionId == id } }
+            modes = modes.filter { id, _ in next.contains { $0.sessionId == id } }
+            // The Done alert has taken this task's counts by now; the next task starts from zero.
+            for s in next where s.state == .idle && before[s.sessionId]?.state == .busy { taskCounts[s.sessionId] = nil }
+            taskCounts = taskCounts.filter { id, _ in next.contains { $0.sessionId == id } }
             sendQueuedReplies()
             updateAwake()
             updateRecentFolders()
@@ -450,6 +472,29 @@ final class AppModel {
         if forceHistory || Date().timeIntervalSince(lastHistoryScan) > 60 { await refreshHistory() }
         if Date().timeIntervalSince(lastRecentUse) > (live.contains { $0.state == .busy } ? 20 : 60) { await refreshRecentUse() }
         if live.contains(where: { $0.state == .busy }), Date().timeIntervalSince(lastStuckCheck) >= 20 { await checkStuck() }
+    }
+
+    // MARK: Permission mode
+
+    /// nil in the default mode, where Claude asks before anything risky.
+    func modeLabel(_ sid: String) -> (title: String, help: String)? {
+        switch modes[sid] ?? history.first(where: { $0.sessionId == sid })?.permissionMode {
+        case "acceptEdits": ("Accept edits", "Claude edits files and runs file commands in this folder without asking. Other commands still ask.")
+        case "plan": ("Plan", "Claude plans first and asks before changing anything.")
+        case "auto": ("Auto", "Claude Code decides which commands are safe to run without asking.")
+        case "bypassPermissions": ("Bypass", "Claude runs everything without asking, so no prompts come here.")
+        case "dontAsk": ("Don't ask", "Anything not already allowed is refused without asking.")
+        default: nil
+        }
+    }
+
+    /// The hook Claude Code runs is a copy; keep it the same as the one inside this app, so new fields arrive without a reinstall.
+    private func syncHookScript() {
+        let installed = paths.appDir.appendingPathComponent("hook.py")
+        guard let bundled = Bundle.main.url(forResource: "hook", withExtension: "py"),
+              FileManager.default.fileExists(atPath: installed.path),
+              let new = try? Data(contentsOf: bundled), (try? Data(contentsOf: installed)) != new else { return }
+        try? new.write(to: installed, options: .atomic)
     }
 
     // MARK: Widget
@@ -483,7 +528,18 @@ final class AppModel {
         lastStuckCheck = Date()
         let busy = live.filter { $0.state == .busy && !$0.isLeftover }
         let files = busy.compactMap { s in history.first { $0.sessionId == s.sessionId }.map { (s.sessionId, $0.fileURL) } }
-        let found = await Task.detached { Dictionary(files.compactMap { id, url in Stuck.check(url).map { (id, $0) } }, uniquingKeysWith: { a, _ in a }) }.value
+        let (known, previous) = (stuckSizes, stuck)
+        // A transcript that hasn't grown can't have a new failure, so only the ones that changed are read again.
+        let (found, sizes) = await Task.detached {
+            var found: [String: Stuck] = [:], sizes: [String: Int] = [:]
+            for (id, url) in files {
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                sizes[id] = size
+                if known[id] == size { found[id] = previous[id] } else { found[id] = Stuck.check(url) }
+            }
+            return (found, sizes)
+        }.value
+        stuckSizes = sizes
         let now = found.filter { ignoredStuck[$0.key] != $0.value.key }
         if now != stuck { stuck = now }
         for (sid, st) in now where alertedStuck[sid] != st.key {
@@ -534,6 +590,21 @@ final class AppModel {
     }
 
     func dismissRecap() { recap = nil; lastLooked = Date() }
+
+    /// /clear starts a new transcript whose first command is /clear. The one it replaced is in the same folder, under the
+    /// same name, and was last written within a couple of minutes of it.
+    static func clearedConversations(_ history: [HistorySession]) -> Set<String> {
+        var out = Set<String>()
+        for after in history where after.startsWithClear {
+            guard let start = after.firstAt else { continue }
+            let earlier = history.filter { $0.sessionId != after.sessionId && $0.cwd == after.cwd && $0.name == after.name
+                && abs($0.lastActive.timeIntervalSince(start)) < 120 }
+            if let match = earlier.min(by: { abs($0.lastActive.timeIntervalSince(start)) < abs($1.lastActive.timeIntervalSince(start)) }) {
+                out.insert(match.sessionId)
+            }
+        }
+        return out
+    }
 
     @ObservationIgnored private var lookupNext: [LiveSession]?
     @ObservationIgnored private var lookupRunning = false
@@ -623,6 +694,8 @@ final class AppModel {
         if h != history {
             history = h
             updateRecentFolders()
+            let found = Self.clearedConversations(h)
+            if found != beforeClear { beforeClear = found }
         }
         if !historyLoaded {
             historyLoaded = true
@@ -868,7 +941,7 @@ final class AppModel {
     /// Runs the installed hook with a harmless permission prompt, exactly as Claude Code would.
     /// Its card arriving proves hook → socket → app; the hook printing the answer proves app → hook → Claude Code.
     func sendTestPrompt() {
-        guard approvalsOn else { banner = Banner(text: "Turn on answering prompts in Settings → General first.", isError: true); return }
+        guard approvalsOn else { banner = Banner(text: "Turn on answering prompts in Settings → General first.", isError: true, hint: true); return }
         testProcess?.cancel()
         setupTest = SetupTest()
         let hook = paths.appDir.appendingPathComponent("hook.py").path
@@ -973,6 +1046,7 @@ final class AppModel {
     func delete(_ sessions: [HistorySession], files: [URL] = []) {
         let ids = liveIds, paths = self.paths
         Task {
+            let title = sessions.count == 1 ? sessions[0].name : Fmt.count(sessions.count, "session")
             let (done, failed, fileFailed, moved) = await Task.detached {
                 var failed = 0, done = 0, moved: [Leftovers.Moved] = []
                 for s in sessions where !ids.contains(s.sessionId) {
@@ -981,8 +1055,23 @@ final class AppModel {
                 let (fileFailed, filesMoved) = Leftovers.moveToTrash(files)
                 return (done, failed, fileFailed, moved + filesMoved)
             }.value
+            if !moved.isEmpty { remember(DeletedItem(title: title, cwd: sessions.first?.cwd ?? "", moved: moved)) }
             deleted(done: done, failed: failed, files: files, fileFailed: fileFailed, moved: moved)
         }
+    }
+
+    private func remember(_ item: DeletedItem) {
+        deletedItems = [item] + deletedItems.filter { Date().timeIntervalSince($0.at) < 86400 }
+        let store = recentlyDeleted, all = deletedItems
+        Task.detached { store.save(all) }
+    }
+
+    /// Details → Recently deleted: puts a delete back from the Trash after the Undo banner is gone.
+    func restore(_ item: DeletedItem) {
+        deletedItems.removeAll { $0.id == item.id }
+        let store = recentlyDeleted, all = deletedItems
+        Task.detached { store.save(all) }
+        undoDelete(item.pairs)
     }
 
     private func deleted(done: Int, failed: Int, files: [URL], fileFailed: Int, moved: [Leftovers.Moved]) {
@@ -996,6 +1085,10 @@ final class AppModel {
     }
 
     private func undoDelete(_ moved: [Leftovers.Moved]) {
+        let froms = Set(moved.map(\.from))
+        deletedItems.removeAll { $0.pairs.contains { froms.contains($0.from) } }
+        let store = recentlyDeleted, all = deletedItems
+        Task.detached { store.save(all) }
         Task {
             let failed = await Task.detached { Leftovers.restore(moved) }.value
             undone(failed)
@@ -1079,6 +1172,7 @@ final class AppModel {
         }
         approvals.append(r)
         if r.sessionId == Self.testSessionId { setupTest?.reached = .passed; return }
+        if let m = r.permissionMode, modes[r.sessionId] != m { modes[r.sessionId] = m }
         let name = sessionName(r.sessionId, cwd: r.cwd)
         notifier.approvalArrived(r, name: name)
         // Says what it wants and how to answer, so it can be answered without looking.
@@ -1094,6 +1188,7 @@ final class AppModel {
         case .allow(let always, let scope): r.kind == .plan ? "Approved the plan" : !always ? "Allowed" : scope == .session ? "Allowed for the session"
             : scope == .project ? "Always allowed in \(Fmt.folderTitle(r.cwd))" : "Always allowed everywhere"
         case .acceptEdits: r.kind == .plan ? "Approved, auto-accept edits" : "Auto-accepted edit"
+        case .allowDirectories: "Allowed \(r.directoryLabel ?? "the folder") for the session"
         case .deny: "Denied"
         case .denyWith(let why): "Denied: \(why)"
         case .answers(let a): a.values.joined(separator: "; ")
@@ -1120,15 +1215,18 @@ final class AppModel {
 
     private func handle(_ e: AgentEvent) {
         let sid = e.sessionId
+        if let m = e.permissionMode, modes[sid] != m { modes[sid] = m }
         var a = activity[sid] ?? Activity()
         switch e.name {
         case "PreToolUse": (a.tool, a.detail) = (e.toolName, e.toolSummary)
         case "PostToolUse":
             a.tool = nil
-            var w = away[sid] ?? Away()
-            if let tool = e.toolName, Self.editTools.contains(tool), let file = e.toolSummary?.split(separator: "\n").first { w.files.insert(String(file)) }
-            if e.toolName == "Bash" { w.commands += 1 }
-            away[sid] = w
+            for counts in [\AppModel.away, \AppModel.taskCounts] {
+                var w = self[keyPath: counts][sid] ?? Away()
+                if let tool = e.toolName, Self.editTools.contains(tool), let file = e.toolSummary?.split(separator: "\n").first { w.files.insert(String(file)) }
+                if e.toolName == "Bash" { w.commands += 1 }
+                self[keyPath: counts][sid] = w
+            }
             // That tool ran, so a card still asking about it was answered in the terminal.
             for r in approvals where r.sessionId == sid && r.toolName == e.toolName && r.detail == e.toolSummary.map({ String($0.prefix(4000)) }) {
                 answer(r.id, .terminal)
@@ -1137,6 +1235,7 @@ final class AppModel {
         case "SubagentStop":
             if let id = e.subagentId { a.subagents.remove(id) }
             away[sid, default: Away()].agents += 1
+            taskCounts[sid, default: Away()].agents += 1
         case "Stop":
             a = Activity()
             autoAcceptEdits.remove(sid)
@@ -1197,7 +1296,7 @@ final class AppModel {
     /// The Done alert already says how long it took, so only the counts. Read once, then cleared.
     func takeAwayCounts(_ sid: String) -> String? {
         defer { away[sid] = nil }
-        return away[sid]?.counts
+        return taskCounts[sid]?.counts ?? away[sid]?.counts
     }
 
     // A notification posted before its category changed can still carry an Allow button.

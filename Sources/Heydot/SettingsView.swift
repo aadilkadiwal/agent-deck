@@ -65,6 +65,9 @@ struct SettingsView: View {
             ForEach(SettingsPage.allCases) { p in
                 VStack(spacing: 0) {
                     if hooksBroken && (p == .health || p == .general) { healthSummary.padding([.horizontal, .top], 20) }
+                    // Repair, Remove and Clean up report here too: the menu's banner isn't visible while Settings is open.
+                    BannerView(model: model).padding([.horizontal, .top], 20)
+                        .animation(Motion.spring(reduced: reduceMotion), value: model.banner?.id)
                     Form {
                         switch p {
                         case .general: general
@@ -98,7 +101,8 @@ struct SettingsView: View {
             LabeledContent("Move, then open or show in the terminal") { Keys("↑ ↓", "⏎") }
             LabeledContent("Everything you can do with the selected row") { Keys("⌘K") }
             LabeledContent("Allow or deny the selected prompt") { Keys("⌘⏎", "⌘⌫") }
-            LabeledContent("Reply to the selected session") { Keys("M") }
+            LabeledContent("Pick an answer to the selected question") { Keys("1–4") }
+            LabeledContent("Reply, phone, compact, clear, rename") { Keys("M", "P", "C", "K", "R") }
             LabeledContent("Stop the selected session") { Keys("⌘.") }
             LabeledContent("Running or Recent") { Keys("⌘1", "⌘2") }
             LabeledContent("Search, refresh, new session") { Keys("⌘F", "⌘R", "⌘N") }

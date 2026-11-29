@@ -6,7 +6,7 @@ import HeydotCore
 import SwiftUI
 
 enum DetailsTab: String {
-    case sessions, waiting, usage, approvals
+    case sessions, waiting, usage, approvals, deleted
 }
 
 enum SidebarItem: Hashable {
@@ -49,6 +49,9 @@ struct DetailsView: View {
                 sidebarRow(.tab(.waiting), "Waiting", "exclamationmark.circle.fill", trailing: waitingCount > 0 ? "\(waitingCount)" : nil, dot: waitingCount > 0)
                 sidebarRow(.tab(.usage), "Usage", "chart.xyaxis.line")
                 sidebarRow(.tab(.approvals), "Approvals", "checkmark.shield")
+                if !model.deletedItems.isEmpty || current == .deleted {
+                    sidebarRow(.tab(.deleted), "Recently deleted", "trash", trailing: "\(model.deletedItems.count)")
+                }
                 if !projects.isEmpty {
                     Section("Projects") {
                         let shown = allProjects ? projects : projects.enumerated().filter { $0.offset < Projects.shown || $0.element.folder == project }.map(\.element)
@@ -78,6 +81,7 @@ struct DetailsView: View {
                     case .waiting: SessionsTab(model: model, search: $search, waitingOnly: true, project: nil)
                     case .usage: UsageTab(model: model) { folder in selection.wrappedValue = .project(folder) }
                     case .approvals: ApprovalsTab(model: model)
+                    case .deleted: DeletedTab(model: model)
                     }
                 }
                 .id(project.map { "project:\($0)" } ?? current.rawValue)
@@ -125,6 +129,7 @@ struct DetailsView: View {
         case .waiting: return "Waiting for you"
         case .usage: return "Usage"
         case .approvals: return "Approvals"
+        case .deleted: return "Recently deleted"
         }
     }
 
@@ -405,9 +410,12 @@ struct SessionsTab: View {
                         Text(highlighted(r.name, search)).lineLimit(1)
                         if r.live?.isOnPhone == true { Image(systemName: "iphone").foregroundStyle(.secondary).help("On your phone") }
                         if r.live?.kind == .background { Pill(text: "Background").help("Runs in the background, without a terminal window") }
+                        if r.live != nil, let mode = model.modeLabel(r.id) { ModeChip(label: mode) }
                     }
-                    if let p = r.promptLine {
-                        Text(highlighted("“\(p)”", search)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    if model.beforeClear.contains(r.id) || r.promptLine != nil {
+                        let line = [model.beforeClear.contains(r.id) ? "Before clear" : nil, r.promptLine.map { "“\($0)”" }]
+                            .compactMap { $0 }.joined(separator: " · ")
+                        Text(highlighted(line, search)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 .help(r.lastPrompt.map { "Last prompt: \($0)" } ?? r.name)
@@ -1331,5 +1339,36 @@ struct WeekView: View {
         let hour = Fmt.hour(c.hour ?? 0)
         guard let wd = c.weekday else { return "around \(hour)" }
         return "\(Calendar.current.shortWeekdaySymbols[wd - 1]) \(hour)"
+    }
+}
+
+/// Deletes from the last day, each with Restore. Gone from here once the Trash is emptied.
+struct DeletedTab: View {
+    let model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if model.deletedItems.isEmpty {
+                ContentUnavailableView("Nothing deleted today", systemImage: "trash",
+                                       description: Text("Sessions you delete stay here for a day, so you can put them back."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(model.deletedItems) { item in
+                    HStack(spacing: 12) {
+                        Image(systemName: "trash").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).lineLimit(1)
+                            Text("\(Fmt.folderTitle(item.cwd)) · deleted \(Fmt.clock(item.at)) · \(Fmt.count(item.moved.count, "item"))")
+                                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        Button("Restore") { model.restore(item) }
+                    }
+                    .padding(.vertical, 2)
+                }
+                Text("Kept for a day while the files are still in the Trash.").font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
     }
 }

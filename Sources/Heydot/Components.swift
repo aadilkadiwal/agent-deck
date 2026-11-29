@@ -49,6 +49,18 @@ struct StateDot: View {
     }
 }
 
+/// A session's permission mode when it isn't the default. Neutral on purpose: it describes, it doesn't warn.
+struct ModeChip: View {
+    let label: (title: String, help: String)
+    var body: some View {
+        Text(label.title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(Capsule().fill(Color.primary.opacity(0.08)))
+            .help(label.help)
+            .accessibilityLabel("Mode: \(label.title)")
+    }
+}
+
 struct Pill: View {
     let text: String
     var body: some View {
