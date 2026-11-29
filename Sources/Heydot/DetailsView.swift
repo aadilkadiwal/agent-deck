@@ -1,11 +1,12 @@
 import AppKit
 import Charts
+import UniformTypeIdentifiers
 import CoreImage
 import HeydotCore
 import SwiftUI
 
 enum DetailsTab: String {
-    case sessions, waiting, usage
+    case sessions, waiting, usage, approvals
 }
 
 enum SidebarItem: Hashable {
@@ -47,6 +48,7 @@ struct DetailsView: View {
                 sidebarRow(.tab(.sessions), "All sessions", "list.bullet", trailing: "\(model.live.count + model.closed.count)")
                 sidebarRow(.tab(.waiting), "Waiting", "exclamationmark.circle.fill", trailing: waitingCount > 0 ? "\(waitingCount)" : nil, dot: waitingCount > 0)
                 sidebarRow(.tab(.usage), "Usage", "chart.xyaxis.line")
+                sidebarRow(.tab(.approvals), "Approvals", "checkmark.shield")
                 if !projects.isEmpty {
                     Section("Projects") {
                         let shown = allProjects ? projects : projects.enumerated().filter { $0.offset < Projects.shown || $0.element.folder == project }.map(\.element)
@@ -75,6 +77,7 @@ struct DetailsView: View {
                     case .sessions: SessionsTab(model: model, search: $search, waitingOnly: false, project: project)
                     case .waiting: SessionsTab(model: model, search: $search, waitingOnly: true, project: nil)
                     case .usage: UsageTab(model: model) { folder in selection.wrappedValue = .project(folder) }
+                    case .approvals: ApprovalsTab(model: model)
                     }
                 }
                 .id(project.map { "project:\($0)" } ?? current.rawValue)
@@ -121,6 +124,7 @@ struct DetailsView: View {
         case .sessions: return "Sessions"
         case .waiting: return "Waiting for you"
         case .usage: return "Usage"
+        case .approvals: return "Approvals"
         }
     }
 
@@ -332,7 +336,7 @@ struct SessionsTab: View {
         .animation(Motion.spring(reduced: reduceMotion), value: stopping?.id)
         .inspector(isPresented: Binding(get: { selectedRow != nil && !inspectorHidden }, set: { if !$0 { selection = [] } })) {
             if let r = selectedRow {
-                Inspector(row: r, primary: primary(for: r)) { actions(for: r, includeOpen: false) }
+                Inspector(model: model, row: r, primary: primary(for: r)) { actions(for: r, includeOpen: false) }
                     .inspectorColumnWidth(min: 260, ideal: 320, max: 460)
             }
         }
@@ -592,6 +596,7 @@ struct Inspector<Actions: View>: View {
         let run: () -> Void
     }
 
+    let model: AppModel
     let row: SessionRow
     let primary: Inspector<EmptyView>.Primary
     @ViewBuilder let actions: Actions
@@ -613,6 +618,11 @@ struct Inspector<Actions: View>: View {
                     .pickerStyle(.segmented).labelsHidden()
                     .disabled(row.saved == nil)
                     if page == "conversation", row.saved != nil {
+                        if let c = reader?.conversation, c.entries.count > 2 {
+                            SessionTimeline(entries: c.entries, waits: model.log.filter { $0.sessionId == row.id }) { id in
+                                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .top) }
+                            }
+                        }
                         ConversationView(conversation: reader?.conversation, folder: row.folder)
                     } else {
                         info
@@ -721,7 +731,7 @@ struct ConversationView: View {
                     if c.dropped > 0 {
                         Text("\(Fmt.count(c.dropped, "earlier entry")) not shown").font(.subheadline).foregroundStyle(.secondary)
                     }
-                    ForEach(c.entries) { entry($0) }
+                    ForEach(c.entries) { entry($0).id($0.id) }
                 }
                 if !c.files.isEmpty { files(c.files) }
             }
@@ -841,6 +851,8 @@ struct UsageTab: View {
                     }
                     .padding(12)
                     .background(RoundedRectangle(cornerRadius: Radius.panel).fill(Color.primary.opacity(0.05)))
+
+                    WeekView(model: model)
 
                     UsageHeatmapView(samples: model.samples)
 
@@ -1106,5 +1118,218 @@ struct UsageHeatmapView: View {
 
     private func hour(_ h: Int) -> String {
         Calendar.current.date(bySettingHour: h % 24, minute: 0, second: 0, of: .now)?.formatted(.dateTime.hour()) ?? "\(h)"
+    }
+}
+
+struct SessionTimeline: View {
+    let entries: [Conversation.Entry]
+    let waits: [LogEntry]
+    let jump: (Int) -> Void
+
+    private enum Lane: String, CaseIterable { case read = "Read", edit = "Edit", bash = "Bash", agents = "Agents", waited = "Waited" }
+
+    private static func lane(_ e: Conversation.Entry) -> Lane? {
+        guard e.kind == .tool else { return nil }
+        switch e.text.split(separator: " ").first.map(String.init) ?? "" {
+        case "Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch": return .read
+        case "Edit", "MultiEdit", "Write", "NotebookEdit": return .edit
+        case "Bash": return .bash
+        case "Task", "Agent": return .agents
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        let timed = entries.filter { $0.at != nil }
+        if let first = timed.first?.at, let last = timed.last?.at, last.timeIntervalSince(first) >= 60 {
+            let span = last.timeIntervalSince(first)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Lane.allCases, id: \.self) { lane in
+                    HStack(spacing: 6) {
+                        Text(lane.rawValue).font(.subheadline).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.06))
+                                if lane == .waited {
+                                    ForEach(waits.filter { $0.at >= first && $0.since <= last }) { w in
+                                        let x = g.size.width * max(0, w.since.timeIntervalSince(first)) / span
+                                        let width = max(3, g.size.width * min(w.waited, span) / span)
+                                        RoundedRectangle(cornerRadius: 2).fill(Tone.waiting).frame(width: width).offset(x: min(x, g.size.width - width))
+                                            .help("Waited \(Fmt.duration(w.waited)) on you · \(w.answer ?? "")")
+                                    }
+                                } else {
+                                    ForEach(timed.filter { Self.lane($0) == lane }) { e in
+                                        let x = g.size.width * (e.at?.timeIntervalSince(first) ?? 0) / span
+                                        Rectangle().fill(color(lane)).frame(width: 3).offset(x: min(x, g.size.width - 3))
+                                            .contentShape(Rectangle().inset(by: -2))
+                                            .help("\(e.at.map(Fmt.clock) ?? "") · \(e.text)")
+                                            .onTapGesture { jump(e.id) }
+                                    }
+                                }
+                            }
+                        }
+                        .frame(height: 10)
+                    }
+                }
+                HStack {
+                    Text(Fmt.clock(first))
+                    Spacer()
+                    Text(Fmt.clock(last))
+                }
+                .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().padding(.leading, 58)
+            }
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: Radius.row).fill(Color.primary.opacity(0.04)))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(summary(timed))
+        }
+    }
+
+    private func color(_ lane: Lane) -> Color {
+        switch lane { case .read: Color.secondary; case .edit: .teal; case .bash: .indigo; case .agents: .cyan; case .waited: Tone.waiting }
+    }
+
+    private func summary(_ timed: [Conversation.Entry]) -> String {
+        let counts = Lane.allCases.filter { $0 != .waited }.map { l in "\(timed.filter { Self.lane($0) == l }.count) \(l.rawValue.lowercased())" }
+        return "Timeline: " + counts.joined(separator: ", ") + ", waited on you \(waits.count) times"
+    }
+}
+
+struct ApprovalsTab: View {
+    let model: AppModel
+    @State private var filter = Filter.all
+    @State private var search = ""
+
+    private enum Filter: String, CaseIterable, Identifiable {
+        case all = "All", risky = "Risky", denied = "Denied", waits = "Waits"
+        var id: String { rawValue }
+    }
+
+    private var rows: [LogEntry] {
+        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+        return model.log.reversed().filter { e in
+            switch filter {
+            case .all: true
+            case .risky: e.risk != nil
+            case .denied: e.answer?.hasPrefix("Denied") == true
+            case .waits: e.kind == .wait
+            }
+        }.filter { q.isEmpty || [$0.name, $0.cwd, $0.asked ?? "", $0.answer ?? ""].contains { $0.lowercased().contains(q) } }
+    }
+
+    var body: some View {
+        let rows = rows
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Picker("", selection: $filter) { ForEach(Filter.allCases) { Text($0.rawValue).tag($0) } }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
+                Spacer()
+                Button("Export CSV…") { export() }.disabled(model.log.isEmpty)
+            }
+            Table(rows) {
+                TableColumn("Time") { e in Text(Fmt.clock(e.at)).monospacedDigit().help(e.at.formatted(date: .abbreviated, time: .standard)) }
+                    .width(min: 70, ideal: 90)
+                TableColumn("Session") { e in Text(e.name).lineLimit(1).help(e.cwd) }.width(min: 90, ideal: 130)
+                TableColumn("Asked") { e in
+                    HStack(spacing: 4) {
+                        if let risk = e.risk { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.riskText).help("Risky: \(risk)") }
+                        Text(e.asked ?? e.tool ?? "").font(.subheadline.monospaced()).lineLimit(1).truncationMode(.middle)
+                    }
+                    .help(e.asked ?? "")
+                }
+                .width(min: 160, ideal: 280)
+                TableColumn("Answer") { e in
+                    Text(e.answer ?? "").lineLimit(1).foregroundStyle(e.answer?.hasPrefix("Denied") == true ? Tone.riskText : .primary)
+                }
+                .width(min: 90, ideal: 150)
+                TableColumn("From") { e in Text(Self.place(e.via)).foregroundStyle(.secondary) }.width(min: 70, ideal: 90)
+                TableColumn("Waited") { e in Text(e.waited < 60 ? "\(Int(e.waited)) s" : Fmt.duration(e.waited)).monospacedDigit().foregroundStyle(.secondary) }
+                    .width(min: 50, ideal: 64)
+            }
+            .overlay {
+                if rows.isEmpty {
+                    ContentUnavailableView(model.log.isEmpty ? "No answers yet" : "Nothing matches", systemImage: "checkmark.shield",
+                                           description: Text(model.log.isEmpty ? "Every prompt you answer, here or in the terminal, is listed for 30 days. It stays on this Mac." : "Try another filter."))
+                }
+            }
+            Text("Kept for 30 days on this Mac. Rules Claude Code applies by itself never reach Heydot, so they aren't listed.")
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+        .padding(12)
+    }
+
+    static func place(_ v: LogEntry.Via?) -> String {
+        switch v {
+        case .menu?: "Menu"
+        case .details?: "Details"
+        case .notch?: "Alert"
+        case .notification?: "Notification"
+        case .terminal?: "Terminal"
+        case .rule?: "Auto"
+        case nil: ""
+        }
+    }
+
+    private func export() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "heydot-approvals.csv"
+        panel.allowedContentTypes = [.commaSeparatedText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try ActivityLog.csv(model.log).write(to: url, atomically: true, encoding: .utf8) }
+        catch { model.banner = Banner(text: "Couldn't save it. \(error.localizedDescription)", isError: true) }
+    }
+}
+
+struct WeekView: View {
+    let model: AppModel
+    @State private var week: WeekSummary?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("This week").font(.body.weight(.semibold))
+                InfoButton(topic: "This week", text: "The last 7 days on this Mac: prompts you answered (here or in the terminal), how long a prompt usually waited for you, how long Claude sat waiting in all, and when your 5-hour limit ran out.")
+                Spacer()
+            }
+            if let w = week {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], alignment: .leading, spacing: 8) {
+                    tile("\(w.answered)", w.answered == 0 ? "prompts answered" : "prompts answered · \(w.answeredHere) here")
+                    tile(w.medianAnswer.map(Self.short) ?? "—", "usual time to answer")
+                    tile(Self.short(w.waitedOnYou), "Claude waited on you")
+                    tile("\(w.limitHits)", w.limitHits == 1 ? "5-hour limit hit" : "5-hour limit hits")
+                    if let b = w.busiest { tile(Fmt.folderTitle(b.folder), "busiest · \(Int((b.share * 100).rounded()))% of tokens") }
+                    if let r = w.usualRunOut { tile(runOut(r), "when it usually runs out") }
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: Radius.panel).fill(Color.primary.opacity(0.05)))
+        .task(id: model.log.count) {
+            let projects = await model.projectUsage(since: Date().addingTimeInterval(-7 * 86400))
+            let (log, samples) = (model.log, model.samples)
+            week = await Task.detached { WeekSummary.compute(log, samples: samples, projects: projects) }.value
+        }
+    }
+
+    static func short(_ t: TimeInterval) -> String { t < 60 ? "\(Int(t)) s" : Fmt.duration(t) }
+
+    private func tile(_ value: String, _ caption: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.title3.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+            Text(caption).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: Radius.row).fill(Color.primary.opacity(0.05)))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func runOut(_ c: DateComponents) -> String {
+        let hour = Fmt.hour(c.hour ?? 0)
+        guard let wd = c.weekday else { return "around \(hour)" }
+        return "\(Calendar.current.shortWeekdaySymbols[wd - 1]) \(hour)"
     }
 }
