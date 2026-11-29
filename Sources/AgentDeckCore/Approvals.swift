@@ -20,10 +20,19 @@ public struct ApprovalRequest: Identifiable, Equatable, Sendable {
     public let description: String?
     public let alwaysRules: [String]
     public var alwaysLabel: String? { alwaysRules.isEmpty ? nil : alwaysRules.joined(separator: ", ") }
+    /// Folders Claude Code offers to allow for the rest of the session ("Yes, and always allow access to …").
+    public let alwaysDirectories: [String]
+    /// default, acceptEdits, plan, auto, bypassPermissions…
+    public let permissionMode: String?
     public let questions: [Question]
     /// From the whole command: `detail` is cut to 4000 characters.
     public let risk: String?
     public let receivedAt = Date()
+    /// The user's own word when that's what made it risky.
+    public var customRule: String? {
+        guard let r = risk, r.hasPrefix(Risk.customPrefix) else { return nil }
+        return String(r.dropFirst(Risk.customPrefix.count).dropLast())
+    }
 
     private static let maxDetail = 4000
 
@@ -54,6 +63,8 @@ public struct ApprovalRequest: Identifiable, Equatable, Sendable {
             detail: String(detail.prefix(maxDetail)),
             description: (input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 },
             alwaysRules: kind == .permission ? alwaysRules(p["permission_suggestions"]) : [],
+            alwaysDirectories: kind == .permission ? directories(p["permission_suggestions"]) : [],
+            permissionMode: p["permission_mode"] as? String,
             questions: questions,
             risk: risk
         )
@@ -90,6 +101,10 @@ public struct ApprovalRequest: Identifiable, Equatable, Sendable {
                 let content = r["ruleContent"] as? String ?? ""
                 return content.isEmpty ? name : "\(name)(\(content))"
             }
+    }
+
+    private static func directories(_ suggestions: Any?) -> [String] {
+        (suggestions as? [[String: Any]] ?? []).filter { $0["type"] as? String == "addDirectories" }.flatMap { $0["directories"] as? [String] ?? [] }
     }
 
     private static func parseQuestions(_ raw: Any?) -> [Question] {
@@ -141,13 +156,14 @@ public enum Risk {
 
     /// Your own words to treat as risky (Settings → Prompts), matched anywhere in a command, any case.
     public static let customKey = "riskyPatterns"
+    static let customPrefix = "matches your rule “"
     public static var custom: [String] {
         (UserDefaults.standard.stringArray(forKey: customKey) ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     public static func of(command: String, custom: [String] = Risk.custom) -> String? {
         if let r = rules.first(where: { command.range(of: $0.pattern, options: .regularExpression) != nil }) { return r.reason }
-        return custom.first { command.localizedCaseInsensitiveContains($0) }.map { "matches your rule “\($0)”" }
+        return custom.first { command.localizedCaseInsensitiveContains($0) }.map { "\(customPrefix)\($0)”" }
     }
 
     /// Temp folders and Claude Code's own plans and memory are where it's expected to write outside the project.
@@ -174,6 +190,8 @@ public enum ApprovalAnswer: Equatable, Sendable {
     /// Question text → label; multi-select labels joined with ", ", as the terminal does.
     case answers([String: String])
     case acceptEdits
+    /// Allow, plus the folders Claude Code offered for the rest of the session.
+    case allowDirectories
     case terminal
 
     public var json: Data {
@@ -183,6 +201,7 @@ public enum ApprovalAnswer: Equatable, Sendable {
         case .deny: o = ["decision": "deny"]
         case .denyWith(let reason): o = ["decision": "deny", "message": reason]
         case .acceptEdits: o = ["decision": "allow", "mode": "acceptEdits"]
+        case .allowDirectories: o = ["decision": "allow", "directories": true]
         case .answers(let a): o = ["answers": a]
         case .terminal: o = [:]
         }

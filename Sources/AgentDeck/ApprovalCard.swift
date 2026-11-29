@@ -22,7 +22,7 @@ struct ApprovalCard: View {
     private var tint: Color {
         switch outcome {
         case .deny, .denyWith: Tone.risky
-        case .allow, .acceptEdits, .answers: Tone.done
+        case .allow, .acceptEdits, .allowDirectories, .answers: Tone.done
         case .terminal: .secondary
         case nil: risk == nil ? Tone.waiting : Tone.risky
         }
@@ -30,6 +30,7 @@ struct ApprovalCard: View {
 
     private var word: String {
         if isTest { return "Test prompt · nothing runs" }
+        if request.customRule != nil { return "Risky · your rule" }
         if let risk { return "Risky · \(risk)" }
         switch request.kind {
         case .permission: return "Waiting for you"
@@ -69,8 +70,11 @@ struct ApprovalCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(sentence).font(.body.weight(.semibold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                if let place = Fmt.place(request.cwd, branch: model.branches[request.cwd], name: name) {
-                    Text(place).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 6) {
+                    if let place = Fmt.place(request.cwd, branch: model.branches[request.cwd], name: name) {
+                        Text(place).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                    if let mode = model.modeLabel(request.sessionId) { ModeChip(label: mode) }
                 }
             }
             .accessibilityElement(children: .combine)
@@ -81,6 +85,10 @@ struct ApprovalCard: View {
             }
             if let d = request.description, request.kind == .permission {
                 Text(d).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let word = request.customRule {
+                Text("Contains “\(word)”, a word you marked risky in Settings").font(.callout).foregroundStyle(Tone.riskText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !request.detail.isEmpty {
                 let lines = request.detail.split(separator: "\n", omittingEmptySubsequences: false)
@@ -153,6 +161,7 @@ struct ApprovalCard: View {
              : scope == .session ? "Allowed for this session" : scope == .project ? "Always allowed in \(Fmt.folderTitle(request.cwd))" : "Always allowed in every project",
              "checkmark.circle.fill", Tone.okText)
         case .acceptEdits: ("Allowed", "checkmark.circle.fill", Tone.okText)
+        case .allowDirectories: ("Allowed \(request.directoryLabel ?? "the folder") for this session", "checkmark.circle.fill", Tone.okText)
         case .terminal: ("Answered in the terminal", "terminal.fill", .secondary)
         }
         return ZStack {
@@ -252,6 +261,11 @@ struct ApprovalCard: View {
                     .help("Allows \(rule) until this session ends. The arrow keeps it for this project or every project.")
                     .padding(.trailing, 4)
                 }
+                if let folders = request.directoryLabel {
+                    Button("Allow \(folders) for this session") { model.answer(request.id, .allowDirectories, via: via) }
+                        .help("Lets Claude work in \(request.alwaysDirectories.map(Fmt.shortPath).joined(separator: ", ")) without asking until the session ends")
+                        .padding(.trailing, 4)
+                }
                 Button("Allow") { model.answer(request.id, .allow(always: false), via: via) }.buttonStyle(.borderedProminent)
             }
             if let rule = request.alwaysLabel {
@@ -272,6 +286,11 @@ struct ApprovalCard: View {
 }
 
 extension ApprovalRequest {
+    /// The folder names Claude Code offered to allow, for button titles.
+    var directoryLabel: String? {
+        alwaysDirectories.isEmpty ? nil : alwaysDirectories.map(Fmt.folderTitle).joined(separator: ", ")
+    }
+
     var symbol: String {
         if risk != nil { return "exclamationmark.triangle.fill" }
         switch kind {

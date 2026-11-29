@@ -70,6 +70,9 @@ def permission(payload):
             updates += [dict(s, destination=scope) if scope in ("session", "localSettings", "userSettings") else s
                         for s in payload.get("permission_suggestions") or []
                         if isinstance(s, dict) and s.get("type") == "addRules" and s.get("behavior") == "allow"]
+        if reply.get("directories"):
+            updates += [s for s in payload.get("permission_suggestions") or []
+                        if isinstance(s, dict) and s.get("type") == "addDirectories"]
         if reply.get("mode") == "acceptEdits":
             updates.append({"type": "setMode", "mode": "acceptEdits", "destination": "session"})
         if updates:
@@ -102,7 +105,7 @@ def question(payload):
 
 
 def event(name, payload):
-    keep = ("session_id", "cwd", "tool_name", "tool_input", "agent_id")
+    keep = ("session_id", "cwd", "tool_name", "tool_input", "agent_id", "permission_mode")
     send({"kind": "event", "event": name, "pid": os.getppid(),
           "payload": {k: payload[k] for k in keep if k in payload}})
 

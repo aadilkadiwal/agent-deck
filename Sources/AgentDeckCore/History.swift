@@ -13,6 +13,10 @@ public struct HistorySession: Identifiable, Equatable, Sendable {
     public var branch: String? = nil
     public var firstAt: Date? = nil
     public var lastAt: Date? = nil
+    public var firstPrompt: String? = nil
+    public var permissionMode: String? = nil
+    /// Its first command was /clear: it continues the conversation that ran just before it.
+    public var startsWithClear = false
     public var shortId: String { String(sessionId.prefix(8)) }
     public var duration: TimeInterval? { firstAt.flatMap { f in lastAt.map { $0.timeIntervalSince(f) } } }
     /// Opened and closed without a reply from Claude. Small files are read whole, so "no model
@@ -78,7 +82,7 @@ public final class HistoryScanner: @unchecked Sendable {
     /// Later lines win, so pass chunks in file order.
     static func parse(chunks: [Data], sessionId: String, url: URL, mtime: Date, size: Int64, folderSlug: String) -> HistorySession? {
         var cwd: String?, custom: String?, agent: String?, ai: String?, prompt: String?, model: String?, branch: String?
-        var firstAt: Date?, lastAt: Date?
+        var firstAt: Date?, lastAt: Date?, typed: String?, firstPrompt: String?, mode: String?, firstCommand: String?
         for chunk in chunks {
             for line in chunk.split(separator: UInt8(ascii: "\n")) {
                 guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
@@ -94,9 +98,18 @@ public final class HistoryScanner: @unchecked Sendable {
                 case "agent-name": agent = (o["agentName"] as? String) ?? agent
                 case "ai-title": ai = (o["aiTitle"] as? String) ?? ai
                 case "last-prompt": prompt = (o["lastPrompt"] as? String) ?? prompt
+                case "permission-mode": mode = (o["permissionMode"] as? String) ?? mode
                 case "assistant":
                     if let m = (o["message"] as? [String: Any])?["model"] as? String, m != "<synthetic>" { model = m }
                 case "user":
+                    // Claude Code writes its last-prompt line only now and then, so the last real prompt wins over it.
+                    if let c = (o["message"] as? [String: Any])?["content"] as? String, o["isMeta"] as? Bool != true {
+                        if let cmd = Conversation.command(c) { firstCommand = firstCommand ?? cmd }
+                        else if !Conversation.notPrompt.contains(where: c.hasPrefix), !c.hasPrefix("[Request interrupted") {
+                            typed = c
+                            firstPrompt = firstPrompt ?? c
+                        }
+                    }
                     // /model's reply ("Set model to `Sonnet 5.5`") counts before the next reply does.
                     if let c = (o["message"] as? [String: Any])?["content"] as? String,
                        let r = c.range(of: "<local-command-stdout>Set model to `"),
@@ -107,12 +120,14 @@ public final class HistoryScanner: @unchecked Sendable {
                 }
             }
         }
-        let p = prompt?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let p = (typed ?? prompt)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = [custom, agent, ai, p.map { String($0.prefix(60)) }]
             .compactMap { $0 }.first { !$0.isEmpty } ?? String(sessionId.prefix(8))
         return HistorySession(sessionId: sessionId, fileURL: url, cwd: cwd ?? folderSlug, name: name,
                               lastPrompt: p, model: model, lastActive: mtime, bytes: size,
-                              branch: branch, firstAt: firstAt, lastAt: lastAt)
+                              branch: branch, firstAt: firstAt, lastAt: lastAt,
+                              firstPrompt: firstPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), permissionMode: mode,
+                              startsWithClear: firstCommand == "/clear")
     }
 
     /// Renames a closed session the way Claude Code's /rename does: a `custom-title` line at the end.

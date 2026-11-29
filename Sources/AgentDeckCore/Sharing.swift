@@ -7,35 +7,66 @@ public struct RecentUse: Equatable, Sendable {
 
     public init() {}
 
-    // ponytail: reads the last 4 MB of each transcript; a session writing more than that in an hour is undercounted.
+    /// What one transcript has said so far, kept between calls so only the lines added since are parsed.
+    struct FileState {
+        var offset: UInt64 = 0
+        var seen = Set<String>()
+        var uses: [(at: Date, tokens: Int)] = []
+        var stopped = false
+    }
+
+    private final class Cache: @unchecked Sendable {
+        let lock = NSLock()
+        var files: [URL: FileState] = [:]
+    }
+    private static let cache = Cache()
+
+    // ponytail: a new or rewritten transcript starts from its last 4 MB; a session writing more than that in an hour is undercounted.
     public static func load(_ files: [String: URL], since: Date) -> RecentUse {
+        cache.lock.lock(); defer { cache.lock.unlock() }
         var r = RecentUse()
         for (id, url) in files {
-            guard let h = try? FileHandle(forReadingFrom: url) else { continue }
-            defer { try? h.close() }
-            let size = (try? h.seekToEnd()) ?? 0
-            try? h.seek(toOffset: size > 4_000_000 ? size - 4_000_000 : 0)
-            guard let data = try? h.readToEnd() else { continue }
-            var seen = Set<String>(), stopped = false
-            for line in data.split(separator: UInt8(ascii: "\n")) {
-                guard let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-                let msg = o["message"] as? [String: Any]
-                switch o["type"] as? String {
-                case "assistant": stopped = o["error"] as? String == "rate_limit"
-                case "user" where o["isMeta"] as? Bool != true && !isToolResult(msg): stopped = false
-                default: continue
-                }
-                guard let ts = (o["timestamp"] as? String).flatMap(Date.iso), ts >= since,
-                      let u = msg?["usage"] as? [String: Any] else { continue }
-                if let mid = msg?["id"] as? String, !seen.insert(mid).inserted { continue }
-                let n = ["input_tokens", "output_tokens", "cache_creation_input_tokens"].reduce(0) { $0 + ((u[$1] as? NSNumber)?.intValue ?? 0) }
-                guard n > 0 else { continue }
-                r.tokens[id, default: 0] += n
-                r.activeMinutes.insert(Int(ts.timeIntervalSince1970 / 60))
+            let state = read(url, after: cache.files[url])
+            cache.files[url] = state
+            for u in state.uses where u.at >= since {
+                r.tokens[id, default: 0] += u.tokens
+                r.activeMinutes.insert(Int(u.at.timeIntervalSince1970 / 60))
             }
-            if stopped { r.stoppedAtLimit.insert(id) }
+            if state.stopped { r.stoppedAtLimit.insert(id) }
         }
+        cache.files = cache.files.filter { url, _ in files.values.contains(url) }
         return r
+    }
+
+    static func read(_ url: URL, after old: FileState?) -> FileState {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return old ?? FileState() }
+        defer { try? h.close() }
+        let size = (try? h.seekToEnd()) ?? 0
+        // Same size: nothing new. Smaller: rewritten, so start over.
+        var state = old.flatMap { $0.offset <= size ? $0 : nil } ?? FileState(offset: size > 4_000_000 ? size - 4_000_000 : 0)
+        guard state.offset < size else { return state }
+        try? h.seek(toOffset: state.offset)
+        guard let data = try? h.readToEnd(), let last = data.lastIndex(of: UInt8(ascii: "\n")) else { return state }
+        // A line still being written has no newline yet; it's read next time.
+        let complete = data[data.startIndex...last]
+        state.offset += UInt64(complete.count)
+        for line in complete.split(separator: UInt8(ascii: "\n")) {
+            guard let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+            let msg = o["message"] as? [String: Any]
+            switch o["type"] as? String {
+            case "assistant": state.stopped = o["error"] as? String == "rate_limit"
+            case "user" where o["isMeta"] as? Bool != true && !isToolResult(msg): state.stopped = false
+            default: continue
+            }
+            guard let ts = (o["timestamp"] as? String).flatMap(Date.iso), let u = msg?["usage"] as? [String: Any] else { continue }
+            if let mid = msg?["id"] as? String, !state.seen.insert(mid).inserted { continue }
+            let n = ["input_tokens", "output_tokens", "cache_creation_input_tokens"].reduce(0) { $0 + ((u[$1] as? NSNumber)?.intValue ?? 0) }
+            if n > 0 { state.uses.append((ts, n)) }
+        }
+        // Only the last hour is ever asked for; keep a little more.
+        let keep = Date().addingTimeInterval(-2 * 3600)
+        state.uses.removeAll { $0.at < keep }
+        return state
     }
 
     static func isToolResult(_ msg: [String: Any]?) -> Bool {
