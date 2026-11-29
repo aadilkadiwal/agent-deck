@@ -203,6 +203,9 @@ struct MenuView: View {
                 model.menuOpen = false; search = ""; searchAsked = false; confirm = nil; showingNew = false
                 only = nil; previewing = nil; cursor = nil; actionsOpen = false; allClear = false; hoveredRow = nil
             }
+            // However a confirm bar or the new-session form closes (Save, Send, Cancel, Start…), the keys go back to the list.
+            .onChange(of: confirm) { _, now in if now == nil { listFocused = true } }
+            .onChange(of: showingNew) { _, now in if !now { listFocused = true } }
             .onChange(of: urgent) { was, now in
                 guard was, !now, model.menuOpen, only == nil, !showingNew, !searching else { return }
                 allClear = true
@@ -234,7 +237,7 @@ struct MenuView: View {
             guard let r = model.approvals.first(where: { $0.id == id }) else { return .ignored }
             if !command { model.openSession(id: r.sessionId) }
             else if r.kind == .permission, let risk = r.risk {
-                model.banner = Banner(text: "This one \(risk). Click Allow once if you're sure.", isError: true)
+                model.banner = Banner(text: "This one \(risk). Click Allow once if you're sure.", isError: true, hint: true)
             }
             else if r.kind == .permission { model.answer(id, .allow(always: false)) }
             else if r.kind == .plan { model.approvePlan(r, acceptEdits: false) }
@@ -635,6 +638,7 @@ struct MenuView: View {
                         Text(highlighted(model.displayName(s), search)).font(.body.weight(waiting ? .semibold : .medium)).lineLimit(1)
                         if s.isOnPhone { Image(systemName: "iphone").font(.system(size: 12)).foregroundStyle(.secondary).help("On your phone") }
                         if s.kind == .background { Pill(text: "Background").help("Background session: it runs without a terminal window") }
+                        if let mode = model.modeLabel(s.sessionId) { ModeChip(label: mode) }
                     }
                     if model.isStoppedAtLimit(s) {
                         if let place { Text(place).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
@@ -731,7 +735,7 @@ struct MenuView: View {
     /// Esc steps back one layer and only closes the dropdown when there's nothing left to back out of.
     /// The panel's cancelOperation calls this too, since a mouse click can leave no SwiftUI view focused.
     private func escape() {
-        if actionsOpen { withAnimation(Motion.fast(reduceMotion)) { actionsOpen = false }; return }
+        if actionsOpen { closeActions(); return }
         if model.recap != nil, confirm == nil { withAnimation(Motion.spring(reduced: reduceMotion)) { model.dismissRecap() }; return }
         if confirm != nil { confirm = nil; listFocused = true; return }
         if searching { search = ""; return }
@@ -748,7 +752,7 @@ struct MenuView: View {
     private func rowKey(_ key: String, command: Bool = false) -> KeyPress.Result {
         guard case .live(let sid) = cursor, let s = model.live.first(where: { $0.sessionId == sid }),
               !model.working.contains(sid) else { return .ignored }
-        let unavailable = { (why: String) in model.banner = Banner(text: why, isError: true) }
+        let unavailable = { (why: String) in model.banner = Banner(text: why, isError: true, hint: true) }
         switch key {
         case "p": if let why = model.typingBlockers[sid] { unavailable(why) } else { togglePhone(s) }
         case "k": if let why = blocker(s, "clear") { unavailable(why) } else { askClear(s) }
@@ -788,8 +792,7 @@ struct MenuView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(highlighted(h.name, search)).font(.body.weight(open ? .semibold : .medium)).lineLimit(1)
                 if !open {
-                    Text(model.duplicateNames.contains(h.name) && h.lastPrompt?.isEmpty == false
-                         ? "“\(h.lastPrompt ?? "")” · \(Fmt.folderTitle(h.cwd))" : Fmt.folderTitle(h.cwd))
+                    Text(closedSubtitle(h))
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         .help(h.cwd)
                 }
@@ -807,6 +810,15 @@ struct MenuView: View {
             Button("Resume in \(TerminalApp.current.title)") { model.resumeInTerminal(h) }
             Button("Copy session ID") { copy(h.sessionId) }
         }
+    }
+
+    /// Repeated names (a /clear keeps the name) get the conversation's first prompt, so the rows tell themselves apart.
+    private func closedSubtitle(_ h: HistorySession) -> String {
+        let folder = Fmt.folderTitle(h.cwd)
+        let prompt = (h.firstPrompt ?? h.lastPrompt).flatMap { $0.isEmpty ? nil : "“\($0)”" }
+        if model.beforeClear.contains(h.sessionId) { return ["before clear", prompt ?? folder].joined(separator: " · ") }
+        guard model.duplicateNames.contains(h.name), let prompt else { return folder }
+        return "\(prompt) · \(folder)"
     }
 
     @ViewBuilder private func closedRowWithConfirm(_ h: HistorySession) -> some View {
@@ -972,6 +984,11 @@ struct MenuView: View {
                     list.append(DeckAction(title: "Allow once", detail: "Risky: \(risk)") { model.answer(id, .allow(always: false)) })
                 } else {
                     list.append(DeckAction(title: "Allow", key: "⌘⏎") { model.answer(id, .allow(always: false)) })
+                    if let folders = r.directoryLabel {
+                        list.append(DeckAction(title: "Allow \(folders) for this session", detail: "Claude can work there without asking until the session ends") {
+                            model.answer(id, .allowDirectories)
+                        })
+                    }
                     if let rule = r.alwaysLabel {
                         for scope in RuleScope.allCases {
                             let title = scope == .session ? "Allow for this session" : scope == .project ? "Always allow in \(Fmt.folderTitle(r.cwd))" : "Always allow in every project"
@@ -1200,6 +1217,8 @@ struct FlowChips: View {
 
 struct BannerView: View {
     let model: AppModel
+    @State private var left = 1.0
+    @State private var hovering = false
 
     var body: some View {
         if let b = model.banner {
@@ -1216,23 +1235,29 @@ struct BannerView: View {
             }
             .overlay(alignment: .bottom) {
                 if !b.isError {
-                    ProgressView(timerInterval: b.shownAt...b.shownAt.addingTimeInterval(b.lifetime), countsDown: true) {
-                        EmptyView()
-                    } currentValueLabel: { EmptyView() }
-                    .progressViewStyle(.linear)
-                    .tint(Tone.done)
-                    .scaleEffect(x: 1, y: 0.5, anchor: .bottom)
+                    GeometryReader { g in
+                        Capsule().fill(Tone.done.opacity(0.6)).frame(width: g.size.width * max(0, left / b.lifetime), height: 2)
+                    }
+                    .frame(height: 2)
                     .padding(.horizontal, 8)
                     .accessibilityHidden(true)
                 }
             }
+            .onHover { hovering = $0 }
             .padding(.bottom, 8)
             .transition(.move(edge: .top).combined(with: .opacity))
+            // Counts down only while shown and not pointed at, so Undo is still there when you reach for it.
             .task(id: b.id) {
                 guard !b.isError else { return }
-                try? await Task.sleep(nanoseconds: UInt64(b.lifetime * 1e9))
+                left = b.lifetime
+                while left > 0 {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    if Task.isCancelled { return }
+                    if !hovering { left -= 0.1 }
+                }
                 if model.banner?.id == b.id { model.banner = nil }
             }
+            .help(b.action == nil ? "" : "Stays while you point at it")
         }
     }
 }
@@ -1369,7 +1394,8 @@ struct ActionPanel: View {
         .overlay(RoundedRectangle(cornerRadius: Radius.panel).strokeBorder(Color.primary.opacity(0.12)))
         .clipShape(RoundedRectangle(cornerRadius: Radius.panel))
         .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
-        .onAppear { focused = true }
+        // A pass later, as in EntryField: set on appear, the focus doesn't always take.
+        .task { focused = true }
         .accessibilityAddTraits(.isModal)
     }
 
