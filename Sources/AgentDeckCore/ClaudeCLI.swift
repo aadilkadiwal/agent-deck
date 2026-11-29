@@ -31,9 +31,11 @@ public struct ClaudeCLI: Sendable {
         public static func stop(_ shortId: String) -> [String] { ["stop", shortId] }
         /// Removes a background entry, even one with no process. The conversation history is kept.
         public static func remove(_ shortId: String) -> [String] { ["rm", shortId] }
-        public static func newOnPhone(name: String, worktree: Bool = false) -> [String] {
-            let n = name.trimmingCharacters(in: .whitespaces)
-            return ["--bg", "--remote-control"] + (n.isEmpty ? [] : ["-n", n]) + (worktree ? ["-w"] + (n.isEmpty ? [] : [ShellLine.slug(n)]) : [])
+        /// The prompt goes before `-w`, whose name is optional and would otherwise take the prompt as one.
+        public static func newOnPhone(name: String, worktree: Bool = false, prompt: String = "") -> [String] {
+            let n = name.trimmingCharacters(in: .whitespaces), p = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ["--bg", "--remote-control"] + (n.isEmpty ? [] : ["-n", n]) + (p.isEmpty ? [] : [p])
+                + (worktree ? ["-w"] + (n.isEmpty ? [] : [ShellLine.slug(n)]) : [])
         }
     }
 
@@ -43,9 +45,9 @@ public struct ClaudeCLI: Sendable {
         }
         public static func attach(_ shortId: String) -> String { "claude attach \(quote(shortId))" }
         /// `-w` goes last: its name is optional, so it would take the next argument as one.
-        public static func new(cwd: String, name: String, worktree: Bool = false) -> String {
-            let n = name.trimmingCharacters(in: .whitespaces)
-            return "cd \(quote(cwd)) && claude" + (n.isEmpty ? "" : " -n \(quote(n))")
+        public static func new(cwd: String, name: String, worktree: Bool = false, prompt: String = "") -> String {
+            let n = name.trimmingCharacters(in: .whitespaces), p = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "cd \(quote(cwd)) && claude" + (n.isEmpty ? "" : " -n \(quote(n))") + (p.isEmpty ? "" : " \(quote(p))")
                 + (worktree ? " -w" + (n.isEmpty ? "" : " \(quote(slug(n)))") : "")
         }
         /// Worktree and branch names can't hold spaces or most punctuation.
@@ -254,10 +256,11 @@ public struct ClaudeCLI: Sendable {
         if s.state == .busy && !busyOK { return "Available when it's idle. It's working on a reply." }
         if s.state == .blocked { return "Answer its question first." }
         guard let pid = s.pid else { return "It runs without a window." }
-        switch owningApp(pid: pid)?.bundleIdentifier {
-        case SessionWindow.itermBundleId: return nil
-        case let other: return "This one is in \(other.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)?.deletingPathExtension().lastPathComponent } ?? "another app"). Agent Deck can only type into iTerm tabs."
-        }
+        let app = owningApp(pid: pid)?.bundleIdentifier
+        if app == SessionWindow.itermBundleId { return nil }
+        if let tty = SessionWindow.tty(of: pid), Tmux.pane(tty: tty) != nil { return nil }
+        let name = app.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)?.deletingPathExtension().lastPathComponent } ?? "another app"
+        return "This one is in \(name). Agent Deck can type only into iTerm tabs and tmux panes."
     }
 
     /// Types a command and presses Return, without ever mixing it into text you were typing: type it,
@@ -307,8 +310,8 @@ public struct ClaudeCLI: Sendable {
         return check()
     }
 
-    public func newOnPhone(cwd: String, name: String, worktree: Bool = false) async throws {
-        try await run(Args.newOnPhone(name: name, worktree: worktree), cwd: cwd)
+    public func newOnPhone(cwd: String, name: String, worktree: Bool = false, prompt: String = "") async throws {
+        try await run(Args.newOnPhone(name: name, worktree: worktree, prompt: prompt), cwd: cwd)
     }
 
     /// Terminals don't reliably run `.command` files handed to them, so this goes through their
@@ -363,7 +366,7 @@ public enum Subprocess {
     public struct Output: Sendable { public let status: Int32; public let output: Data; public let timedOut: Bool }
 
     static func run(_ exe: URL, _ args: [String], cwd: String? = nil, env: [String: String]? = nil,
-                    stderr: Bool = false, timeout: TimeInterval) throws -> Output {
+                    stderr: Bool = false, input: Data? = nil, timeout: TimeInterval) throws -> Output {
         let p = Process(), pipe = Pipe()
         p.executableURL = exe
         p.arguments = args
@@ -371,10 +374,14 @@ public enum Subprocess {
         if let env { p.environment = env }
         p.standardOutput = pipe
         p.standardError = stderr ? pipe : FileHandle.nullDevice
-        p.standardInput = FileHandle.nullDevice
+        let stdin = input.map { _ in Pipe() }
+        p.standardInput = stdin ?? FileHandle.nullDevice
         let exited = DispatchSemaphore(value: 0), drained = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in exited.signal() }
         try p.run()
+        if let stdin, let input {
+            DispatchQueue.global().async { try? stdin.fileHandleForWriting.write(contentsOf: input); try? stdin.fileHandleForWriting.close() }
+        }
         // Drain while it runs, so a large output can't fill the pipe and stall it.
         let buffer = Buffer()
         DispatchQueue.global().async { buffer.data = pipe.fileHandleForReading.readDataToEndOfFile(); drained.signal() }
@@ -389,10 +396,10 @@ public enum Subprocess {
     }
 
     public static func run(_ exe: URL, _ args: [String], cwd: String? = nil, env: [String: String]? = nil,
-                           stderr: Bool = false, timeout: TimeInterval) async throws -> Output {
+                           stderr: Bool = false, input: Data? = nil, timeout: TimeInterval) async throws -> Output {
         try await withCheckedThrowingContinuation { c in
             DispatchQueue.global().async {
-                c.resume(with: Result { try run(exe, args, cwd: cwd, env: env, stderr: stderr, timeout: timeout) })
+                c.resume(with: Result { try run(exe, args, cwd: cwd, env: env, stderr: stderr, input: input, timeout: timeout) })
             }
         }
     }

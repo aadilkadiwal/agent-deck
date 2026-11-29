@@ -15,6 +15,12 @@
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSFocusStatusUsageDescription</key><string>Agent Deck keeps alerts quiet while you're in a Focus.</string>
+    <!-- agentdeck://menu opens the dropdown; the desktop widget links to it. -->
+    <key>CFBundleURLTypes</key>
+    <array><dict>
+        <key>CFBundleURLName</key><string>com.aadilkadiwal.agent-deck</string>
+        <key>CFBundleURLSchemes</key><array><string>agentdeck</string></array>
+    </dict></array>
     <key>NSAppleEventsUsageDescription</key><string>Agent Deck opens and resumes Claude Code sessions in iTerm.</string>
 </dict>
 </plist>

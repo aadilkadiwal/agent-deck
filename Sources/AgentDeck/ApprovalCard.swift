@@ -10,8 +10,12 @@ struct ApprovalCard: View {
     @State private var denying = false
     @State private var reason = ""
     @FocusState private var reasonFocused: Bool
+    @State private var effect: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let previewLines = 8
+
+    private var via: LogEntry.Via { roomy ? .details : .menu }
+    private var isTest: Bool { request.sessionId == AppModel.testSessionId }
 
     private var outcome: ApprovalAnswer? { model.outcomes[request.id] }
     private var risk: String? { request.risk }
@@ -25,6 +29,7 @@ struct ApprovalCard: View {
     }
 
     private var word: String {
+        if isTest { return "Test prompt · nothing runs" }
         if let risk { return "Risky · \(risk)" }
         switch request.kind {
         case .permission: return "Waiting for you"
@@ -96,10 +101,11 @@ struct ApprovalCard: View {
                         .buttonStyle(.link).font(.subheadline)
                 }
             }
+            if risk != nil, request.toolName == "Bash", outcome == nil { whatItDoes }
             switch request.kind {
             case .permission: permissionButtons
             case .plan: planButtons
-            case .question: QuestionForm(questions: request.questions) { model.answer(request.id, .answers($0)) }
+            case .question: QuestionForm(questions: request.questions) { model.answer(request.id, .answers($0), via: via) }
             }
         }
         .font(.callout)
@@ -118,6 +124,23 @@ struct ApprovalCard: View {
         return .asymmetric(insertion: .push(from: .top),
                            removal: denied ? .move(edge: .leading).combined(with: .opacity)
                                            : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+    }
+
+    /// Worked out on this Mac without running anything or asking a model.
+    private var whatItDoes: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("What will this do?").font(.subheadline.weight(.semibold))
+            Text(effect ?? "Nothing to count here. Read the command before allowing it.")
+                .fixedSize(horizontal: false, vertical: true).foregroundStyle(effect == nil ? .secondary : .primary)
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: Radius.inner).fill(Color.primary.opacity(0.05)))
+        .task(id: request.id) {
+            let (cmd, cwd) = (request.detail, request.cwd)
+            effect = await Task.detached { BlastRadius.explain(cmd, cwd: cwd) }.value
+        }
     }
 
     private func outcomeView(_ o: ApprovalAnswer) -> some View {
@@ -194,7 +217,7 @@ struct ApprovalCard: View {
 
     private func deny() {
         let why = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        model.answer(request.id, why.isEmpty ? .deny : .denyWith(reason: why))
+        model.answer(request.id, why.isEmpty ? .deny : .denyWith(reason: why), via: via)
     }
 
     @ViewBuilder private var decideButtons: some View {
@@ -204,7 +227,7 @@ struct ApprovalCard: View {
     // Risky: Deny is the primary button and sits where Allow usually is, so a habit click is the safe one.
     private var riskyButtons: some View {
         HStack {
-            Button("Allow once") { model.answer(request.id, .allow(always: false)) }
+            Button("Allow once") { model.answer(request.id, .allow(always: false), via: via) }
                 .help("Allows just this run. Risky commands can't be always allowed.")
             Spacer()
             Button("Deny…") { withAnimation(Motion.snappy(reduceMotion)) { denying = true } }
@@ -222,14 +245,14 @@ struct ApprovalCard: View {
                 if let rule = request.alwaysLabel {
                     Menu("For this session") {
                         ForEach([RuleScope.project, .everywhere], id: \.self) { scope in
-                            Button(scope == .project ? "Always allow in \(Fmt.folderTitle(request.cwd))" : "Always allow in every project") { model.answer(request.id, .allow(always: true, scope: scope)) }
+                            Button(scope == .project ? "Always allow in \(Fmt.folderTitle(request.cwd))" : "Always allow in every project") { model.answer(request.id, .allow(always: true, scope: scope), via: via) }
                         }
-                    } primaryAction: { model.answer(request.id, .allow(always: true, scope: .session)) }
+                    } primaryAction: { model.answer(request.id, .allow(always: true, scope: .session), via: via) }
                     .menuStyle(.borderedButton).fixedSize()
                     .help("Allows \(rule) until this session ends. The arrow keeps it for this project or every project.")
                     .padding(.trailing, 4)
                 }
-                Button("Allow") { model.answer(request.id, .allow(always: false)) }.buttonStyle(.borderedProminent)
+                Button("Allow") { model.answer(request.id, .allow(always: false), via: via) }.buttonStyle(.borderedProminent)
             }
             if let rule = request.alwaysLabel {
                 Text("Covers \(rule) until the session ends").font(.subheadline).foregroundStyle(.secondary)
@@ -241,9 +264,9 @@ struct ApprovalCard: View {
     private var planButtons: some View {
         HStack {
             Spacer()
-            Button("Approve, auto-accept edits") { model.approvePlan(request, acceptEdits: true) }
+            Button("Approve, auto-accept edits") { model.approvePlan(request, acceptEdits: true, via: via) }
                 .help("Approves the plan and lets Claude edit files in this session without asking")
-            Button("Approve plan") { model.approvePlan(request, acceptEdits: false) }.buttonStyle(.borderedProminent)
+            Button("Approve plan") { model.approvePlan(request, acceptEdits: false, via: via) }.buttonStyle(.borderedProminent)
         }
     }
 }

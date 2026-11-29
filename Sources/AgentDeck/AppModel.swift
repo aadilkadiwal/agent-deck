@@ -4,6 +4,7 @@ import ServiceManagement
 import AgentDeckCore
 import SwiftUI
 import UserNotifications
+import WidgetKit
 
 struct Activity: Equatable {
     var tool: String?
@@ -38,6 +39,32 @@ struct Away: Equatable {
     }
 }
 
+struct Finish: Equatable {
+    let at: Date
+    let took: TimeInterval
+    let counts: String?
+    let busySince: Date
+}
+
+struct Recap: Equatable {
+    struct Line: Identifiable, Equatable {
+        enum Kind { case finished, waiting, working }
+        let id: String
+        let kind: Kind
+        let name: String
+        let text: String
+    }
+    let away: TimeInterval
+    var lines: [Line]
+}
+
+/// Settings → Health → Send a test prompt: a harmless prompt through the real hook, socket and card.
+struct SetupTest: Equatable {
+    enum Step: Equatable { case waiting, passed, failed(String) }
+    var reached = Step.waiting
+    var answered = Step.waiting
+}
+
 struct Banner: Identifiable, Equatable {
     let id = UUID()
     let text: String
@@ -60,7 +87,10 @@ final class AppModel {
     private(set) var recentFolders: [String] = []
     private(set) var working: Set<String> = []
     private(set) var typingBlockers: [String: String] = [:]
-    var banner: Banner?
+    var banner: Banner? {
+        // Kept for Report a problem: what went wrong in this run, newest last.
+        didSet { if let b = banner, b.isError, b != oldValue { recentErrors = Array((recentErrors + ["\(Fmt.clock(Date())) \(b.text)"]).suffix(20)) } }
+    }
     private(set) var retentionDays: Int
     private(set) var storage: StorageSummary?
     private(set) var approvals: [ApprovalRequest] = []
@@ -83,10 +113,23 @@ final class AppModel {
     /// `hook.py check`: "ok" or "missing" for the Claude Code hooks and the status line.
     private(set) var health: [String: Any]?
     private(set) var notificationsOff = false
+    private(set) var log: [LogEntry] = []
+    private(set) var stuck: [String: Stuck] = [:]
+    private(set) var queued: [QueuedStart] = QueuedStart.load()
+    private(set) var recap: Recap?
+    private(set) var setupTest: SetupTest?
+    private(set) var claudeVersion: String?
+    private(set) var compat: [Compatibility.Check] = []
+    /// iTerm's Automation permission: nil until checked or when iTerm isn't running.
+    private(set) var itermAllowed: Bool?
     var menuOpen = false {
         didSet {
             // Closing the menu is "having looked", so the counts start over.
-            guard menuOpen else { if oldValue { away = [:] }; return }
+            guard menuOpen else {
+                if oldValue { away = [:]; lastLooked = Date(); recap = nil; finishes = finishes.filter { $0.value.at > lastLooked } }
+                return
+            }
+            buildRecap()
             checkServiceStatus(every: 120)
             Task { await refresh(history: true, agents: true); await checkNotifications() }
             // A broken hook silently turns approvals off, so the dropdown checks too (not on every open).
@@ -132,6 +175,17 @@ final class AppModel {
     private var lastStatusCheck = Date.distantPast
     private var reminded = Set<String>()
     private var blockedSince: [String: Date] = [:]
+    private let activityLog: ActivityLog
+    private var lastLooked = Date()
+    private var finishes: [String: Finish] = [:]
+    private var lastStuckCheck = Date.distantPast
+    private var alertedStuck: [String: String] = [:]
+    private var ignoredStuck: [String: String] = [:]
+    private var ticks = 0
+    private var testProcess: Task<Void, Never>?
+    @ObservationIgnored private(set) var recentErrors: [String] = []
+    static let testSessionId = "agent-deck-setup-test"
+    static let answeredHereKey = "answeredFromAgentDeck"
     static let keepAwakeKey = "keepAwake", statusKey = "checkServiceStatus"
     static let keepAwakeTitle = "Keep the Mac awake while Claude works"
     static let remindAfter: TimeInterval = 300
@@ -140,6 +194,7 @@ final class AppModel {
         let paths = self.paths
         scanner = HistoryScanner(paths: paths)
         usageLog = UsageLog(paths: paths)
+        activityLog = ActivityLog(paths: paths)
         cli = ClaudeCLI.locate().map { ClaudeCLI(executable: $0, paths: paths) }
         retentionDays = ClaudeSettings.retentionDays(paths)
         samples = usageLog.load()
@@ -162,14 +217,26 @@ final class AppModel {
         watch(paths.appDir)
         // Cheap tick: re-reads the small session files and the usage snapshot (no processes started),
         // so "waiting for you" shows within seconds. `claude agents` runs only when due, see refresh().
+        // With no session, window or queued start, every fifth tick is enough: the folder watchers catch a new session.
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.refresh() }
-            Task { @MainActor in await self?.refreshUsage() }
-            Task { @MainActor in self?.notifier.flushHeld(); self?.remindWaiting(); self?.checkServiceStatus(every: 300) }
+            Task { @MainActor in
+                guard let self else { return }
+                self.ticks += 1
+                guard !self.isQuiet || self.ticks % 5 == 0 else { return }
+                Task { await self.refresh() }
+                Task { await self.refreshUsage() }
+                self.notifier.flushHeld(); self.remindWaiting(); self.checkServiceStatus(every: 300)
+                self.startDueQueued()
+            }
         }
         notifier.askForFocusStatus()
+        let activityLog = self.activityLog
+        Task { log = await Task.detached { activityLog.load() }.value }
+        updateAwake()
         Task { await refresh(history: true, agents: true) }
     }
+
+    private var isQuiet: Bool { live.isEmpty && !menuOpen && !detailsOpen && queued.isEmpty && approvals.isEmpty }
 
     var liveIds: Set<String> { Set(live.map(\.sessionId)) }
     var closed: [HistorySession] { history.filter { !liveIds.contains($0.sessionId) } }
@@ -347,11 +414,25 @@ final class AppModel {
         }
         let next = LiveSessions.load(paths, agentsJSON: lastAgents).sorted { $0.startedAt > $1.startedAt }
         if next != live {
-            notifier.sessionsChanged(from: live, to: next, name: displayName)
             let now = Date()
+            let before = Dictionary(live.map { ($0.sessionId, $0) }, uniquingKeysWith: { a, _ in a })
+            for s in next where s.state == .idle && before[s.sessionId]?.state == .busy {
+                stuck[s.sessionId] = nil
+                guard let start = busySince[s.sessionId] else { continue }
+                finishes[s.sessionId] = Finish(at: now, took: now.timeIntervalSince(start), counts: away[s.sessionId]?.counts, busySince: start)
+            }
+            notifier.sessionsChanged(from: live, to: next, name: displayName)
             busySince = Dictionary(uniqueKeysWithValues: next.filter { $0.state == .busy }.map { ($0.sessionId, busySince[$0.sessionId] ?? now) })
-            blockedSince = Dictionary(uniqueKeysWithValues: next.filter { $0.state == .blocked && !$0.isLeftover }
+            let blocked = Dictionary(uniqueKeysWithValues: next.filter { $0.state == .blocked && !$0.isLeftover }
                 .map { ($0.sessionId, blockedSince[$0.sessionId] ?? now) })
+            // A wait with no card (questions in the terminal, prompts while answering here is off) still kept Claude waiting.
+            let carded = Set(approvals.map(\.sessionId))
+            for (sid, since) in blockedSince where blocked[sid] == nil && !carded.contains(sid) && now.timeIntervalSince(since) >= 3 {
+                let s = before[sid]
+                record(LogEntry(kind: .wait, since: since, sessionId: sid, name: s.map(displayName) ?? "", cwd: s?.cwd ?? "",
+                                asked: s?.waitingFor, answer: "Answered in the terminal", via: .terminal))
+            }
+            blockedSince = blocked
             live = next
             activity = activity.filter { id, _ in next.contains { $0.sessionId == id } }
             away = away.filter { id, _ in next.contains { $0.sessionId == id } }
@@ -365,9 +446,94 @@ final class AppModel {
         if ctx != context { context = ctx }
         dropAnsweredElsewhere()
         await refreshUsage()
+        writeWidget()
         if forceHistory || Date().timeIntervalSince(lastHistoryScan) > 60 { await refreshHistory() }
         if Date().timeIntervalSince(lastRecentUse) > (live.contains { $0.state == .busy } ? 20 : 60) { await refreshRecentUse() }
+        if live.contains(where: { $0.state == .busy }), Date().timeIntervalSince(lastStuckCheck) >= 20 { await checkStuck() }
     }
+
+    // MARK: Widget
+
+    @ObservationIgnored private var lastWidget: WidgetSnapshot?
+
+    /// Rewrites widget.json only when what it shows changed, then asks WidgetKit to redraw.
+    private func writeWidget() {
+        let sessions = live.filter { !$0.isLeftover }.prefix(6).map { s -> WidgetSnapshot.Session in
+            let a = activity[s.sessionId]
+            let doing = a.flatMap { a in a.tool.map { t in a.detail.map { "\(t): \($0.split(separator: "\n").first ?? "")" } ?? t } }
+            switch s.state {
+            case .blocked:
+                let card = approvals.first { $0.sessionId == s.sessionId }
+                return .init(name: displayName(s), state: .waiting, detail: card.map { $0.kind == .permission ? "Wants to run \($0.detail.split(separator: "\n").first ?? "")" : "Asks you something" } ?? "Waiting for you")
+            case .busy: return .init(name: displayName(s), state: .working, detail: doing ?? "Working")
+            case .idle: return .init(name: displayName(s), state: .idle, detail: "Idle")
+            }
+        }
+        let snap = WidgetSnapshot(fiveHour: usage?.fiveHour?.percent(), weekly: usage?.weekly?.percent(), resetsAt: usage?.fiveHour?.resetsAt,
+                                  sessions: Array(sessions), updatedAt: Date())
+        guard snap.sessions != lastWidget?.sessions || snap.fiveHour != lastWidget?.fiveHour || snap.weekly != lastWidget?.weekly else { return }
+        lastWidget = snap
+        snap.save(paths.appDir.appendingPathComponent(WidgetSnapshot.fileName))
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    // MARK: Looks stuck
+
+    private func checkStuck() async {
+        lastStuckCheck = Date()
+        let busy = live.filter { $0.state == .busy && !$0.isLeftover }
+        let files = busy.compactMap { s in history.first { $0.sessionId == s.sessionId }.map { (s.sessionId, $0.fileURL) } }
+        let found = await Task.detached { Dictionary(files.compactMap { id, url in Stuck.check(url).map { (id, $0) } }, uniquingKeysWith: { a, _ in a }) }.value
+        let now = found.filter { ignoredStuck[$0.key] != $0.value.key }
+        if now != stuck { stuck = now }
+        for (sid, st) in now where alertedStuck[sid] != st.key {
+            alertedStuck[sid] = st.key
+            if let s = live.first(where: { $0.sessionId == sid }) { notifier.stuck(s, name: displayName(s), st) }
+        }
+    }
+
+    func ignoreStuck(_ sid: String) {
+        ignoredStuck[sid] = stuck[sid]?.key
+        stuck[sid] = nil
+    }
+
+    // MARK: While you were away
+
+    private func buildRecap() {
+        let gone = Date().timeIntervalSince(lastLooked)
+        guard gone >= 600 else { recap = nil; return }
+        var lines: [Recap.Line] = []
+        for s in live where !s.isLeftover {
+            let name = displayName(s)
+            if let f = finishes[s.sessionId], f.at > lastLooked, s.state != .busy {
+                let text = ["Finished after \(Fmt.duration(f.took))", f.counts].compactMap { $0 }.joined(separator: " · ")
+                lines.append(.init(id: s.sessionId, kind: .finished, name: name, text: text))
+            } else if s.state == .blocked {
+                let card = approvals.first { $0.sessionId == s.sessionId && outcomes[$0.id] == nil }
+                let since = card?.receivedAt ?? blockedSince[s.sessionId] ?? Date()
+                let what = card.map { $0.kind == .permission ? "wants to run \($0.detail.split(separator: "\n").first.map(String.init) ?? $0.toolName)" : $0.kind == .plan ? "has a plan for you" : "asks you something" }
+                lines.append(.init(id: s.sessionId, kind: .waiting, name: name,
+                                   text: "Waited \(Fmt.duration(Date().timeIntervalSince(since))) on you" + (what.map { " · \($0)" } ?? "")))
+            } else if s.state == .busy, let start = busySince[s.sessionId] {
+                let doing = activity[s.sessionId].flatMap { a in a.tool.map { t in a.detail.map { "\(t): \($0)" } ?? t } }
+                lines.append(.init(id: s.sessionId, kind: .working, name: name,
+                                   text: ["Still working · \(Fmt.duration(Date().timeIntervalSince(start)))", doing].compactMap { $0 }.joined(separator: " · ")))
+            }
+        }
+        guard lines.contains(where: { $0.kind != .working }) else { recap = nil; return }
+        let order: [Recap.Line.Kind: Int] = [.waiting: 0, .finished: 1, .working: 2]
+        recap = Recap(away: gone, lines: lines.sorted { order[$0.kind]! < order[$1.kind]! })
+        // Commits made while away, counted from each finished session's folder.
+        let finished = lines.filter { $0.kind == .finished }.compactMap { l in live.first { $0.sessionId == l.id }.map { (l.id, $0.cwd, finishes[l.id]?.busySince ?? lastLooked) } }
+        Task {
+            let commits = await Task.detached { Dictionary(finished.compactMap { id, cwd, since in Git.commits(cwd, since: since).map { (id, $0) } }, uniquingKeysWith: { a, _ in a }) }.value
+            guard var r = recap else { return }
+            r.lines = r.lines.map { l in commits[l.id].map { n in n > 0 ? .init(id: l.id, kind: l.kind, name: l.name, text: l.text + " · \(Fmt.count(n, "commit"))") : l } ?? l }
+            recap = r
+        }
+    }
+
+    func dismissRecap() { recap = nil; lastLooked = Date() }
 
     @ObservationIgnored private var lookupNext: [LiveSession]?
     @ObservationIgnored private var lookupRunning = false
@@ -585,14 +751,14 @@ final class AppModel {
         return h.name
     }
 
-    func newOnPhone(folder: String, name: String, worktree: Bool = false) {
+    func newOnPhone(folder: String, name: String, worktree: Bool = false, prompt: String = "") {
         perform("new", success: "Started a session in \(Fmt.folderTitle(folder))\(worktree ? ", in its own worktree" : ""). It's on your phone now.") {
-            try await $0.newOnPhone(cwd: folder, name: name, worktree: worktree)
+            try await $0.newOnPhone(cwd: folder, name: name, worktree: worktree, prompt: prompt)
         }
     }
 
-    func newInTerminal(folder: String, name: String, worktree: Bool = false) {
-        openTerminal(ClaudeCLI.ShellLine.new(cwd: folder, name: name, worktree: worktree))
+    func newInTerminal(folder: String, name: String, worktree: Bool = false, prompt: String = "") {
+        openTerminal(ClaudeCLI.ShellLine.new(cwd: folder, name: name, worktree: worktree, prompt: prompt))
     }
     func resumeInTerminal(_ h: HistorySession) { openTerminal(ClaudeCLI.ShellLine.resume(h.sessionId, cwd: h.cwd)) }
 
@@ -648,7 +814,7 @@ final class AppModel {
 
     /// Holds off idle sleep (the display may still sleep) while any session is working.
     func updateAwake() {
-        let want = UserDefaults.standard.bool(forKey: Self.keepAwakeKey) && count(.busy) > 0
+        let want = UserDefaults.standard.bool(forKey: Self.keepAwakeKey) && count(.busy) > 0 || queued.contains(where: \.keepAwake)
         if want, awake == nil {
             var id = IOPMAssertionID(0)
             if IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
@@ -665,6 +831,99 @@ final class AppModel {
     }
 
     var keepsAwake: Bool { awake != nil }
+
+    // MARK: Start when the limit resets
+
+    func queueStart(folder: String, name: String, prompt: String, worktree: Bool, phone: Bool, keepAwake: Bool) {
+        guard let at = limitHit?.resetsAt else { return }
+        queued.append(QueuedStart(folder: folder, name: name, prompt: prompt, worktree: worktree, phone: phone, at: at, keepAwake: keepAwake))
+        QueuedStart.save(queued)
+        updateAwake()
+        banner = Banner(text: "Queued. \(Fmt.folderTitle(folder)) starts at \(Fmt.clock(at)), when the limit resets.")
+    }
+
+    func cancelQueued(_ id: UUID) {
+        queued.removeAll { $0.id == id }
+        QueuedStart.save(queued)
+        updateAwake()
+    }
+
+    /// Starts each queued session once its reset has passed and the limit really is back (a minute's grace, see limitHit).
+    private func startDueQueued() {
+        guard !queued.isEmpty, limitHit == nil else { return }
+        let due = queued.filter { $0.at <= Date() }
+        guard !due.isEmpty else { return }
+        queued.removeAll { q in due.contains { $0.id == q.id } }
+        QueuedStart.save(queued)
+        updateAwake()
+        for q in due {
+            if q.phone { newOnPhone(folder: q.folder, name: q.name, worktree: q.worktree, prompt: q.prompt) }
+            else { newInTerminal(folder: q.folder, name: q.name, worktree: q.worktree, prompt: q.prompt) }
+        }
+        notifier.queuedStarted(due.map { Fmt.folderTitle($0.folder) })
+    }
+
+    // MARK: Test my setup
+
+    /// Runs the installed hook with a harmless permission prompt, exactly as Claude Code would.
+    /// Its card arriving proves hook → socket → app; the hook printing the answer proves app → hook → Claude Code.
+    func sendTestPrompt() {
+        guard approvalsOn else { banner = Banner(text: "Turn on answering prompts in Settings → General first.", isError: true); return }
+        testProcess?.cancel()
+        setupTest = SetupTest()
+        let hook = paths.appDir.appendingPathComponent("hook.py").path
+        let payload: [String: Any] = ["session_id": Self.testSessionId, "cwd": Fmt.home, "tool_name": "Bash",
+                                      "tool_input": ["command": "echo \"hello from the hook\"", "description": "A test prompt from Agent Deck. Nothing runs."]]
+        let input = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
+        testProcess = Task {
+            let r = try? await Subprocess.run(URL(fileURLWithPath: "/usr/bin/python3"), [hook, "permission"], input: input, timeout: 120)
+            guard !Task.isCancelled else { return }
+            let out = r.map { String(decoding: $0.output, as: UTF8.self) } ?? ""
+            if setupTest?.reached != .passed {
+                setupTest?.reached = .failed(FileManager.default.fileExists(atPath: hook) ? "The hook ran but nothing reached Agent Deck." : "The hook isn't installed. Click Repair setup.")
+            }
+            setupTest?.answered = out.contains("\"behavior\"") ? .passed : .failed("No answer came back. Answer the test card within two minutes.")
+            for a in approvals where a.sessionId == Self.testSessionId { removeApproval(a.id) }
+        }
+    }
+
+    // MARK: Report a problem
+
+    /// Versions, setup and recent errors, with home paths shown as ~ and no session names, commands or transcripts.
+    func diagnostics() -> String {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let d = UserDefaults.standard
+        let pairs: [(String, Bool)] = [("answer prompts", approvalsOn), ("keep awake", d.bool(forKey: Self.keepAwakeKey)),
+                                       ("Claude status", d.bool(forKey: Self.statusKey)), ("alert: waiting", d.bool(forKey: Notifier.Key.waiting)),
+                                       ("alert: finished", d.bool(forKey: Notifier.Key.finished)), ("alert: limits", d.bool(forKey: Notifier.Key.limits))]
+        let flags = pairs.map { name, on in "\(name) \(on ? "on" : "off")" }.joined(separator: " · ")
+        let names = live.map(displayName) + history.prefix(50).map(\.name)
+        func scrub(_ s: String) -> String {
+            names.filter { $0.count > 2 }.reduce(s.replacingOccurrences(of: Fmt.home, with: "~")) { $0.replacingOccurrences(of: $1, with: "<session>") }
+        }
+        let iterm: String = itermAllowed.map { $0 ? "allowed" : "not allowed" } ?? "not checked"
+        let hooks: String = health?["claude"] as? String ?? "?", line: String = health?["statusLine"] as? String ?? "?"
+        let checks: String = compat.map { "\($0.title) \($0.ok ? "ok" : "problem")" }.joined(separator: " · ")
+        let source: String = usage == nil ? "none" : usageIsAccount ? "from Anthropic" : "from this Mac"
+        let errors: String = recentErrors.isEmpty ? " none" : "\n" + recentErrors.map { "  " + scrub($0) }.joined(separator: "\n")
+        var lines: [String] = []
+        lines.append("Agent Deck \(v) · macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion) · Claude Code \(claudeVersion ?? "unknown")")
+        lines.append("Terminal: \(TerminalApp.current.title)\(Tmux.installed ? " · tmux installed" : "") · iTerm automation \(iterm)")
+        lines.append("Hooks: \(hooks) · status line \(line) · notifications \(notificationsOff ? "off" : "on")")
+        lines.append("Checks: \(checks)")
+        lines.append("Settings: \(flags) · alerts \(PeekPlacement.current.rawValue)")
+        lines.append("Now: \(Fmt.count(live.count, "session")) running · \(pendingApprovals.count) waiting · usage \(source)")
+        lines.append("Recent errors:\(errors)")
+        return lines.joined(separator: "\n")
+    }
+
+    var cpuSeconds: Double {
+        var u = rusage()
+        getrusage(RUSAGE_SELF, &u)
+        return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
+    }
+    var launchedAt: Date { launched }
 
     // MARK: Claude status
 
@@ -815,20 +1074,48 @@ final class AppModel {
     private func received(_ r: ApprovalRequest) {
         if r.kind == .permission, Self.editTools.contains(r.toolName), autoAcceptEdits.remove(r.sessionId) != nil {
             approvalServer?.answer(r.id, .acceptEdits)
+            logAnswer(r, .acceptEdits, via: .rule)
             return
         }
         approvals.append(r)
+        if r.sessionId == Self.testSessionId { setupTest?.reached = .passed; return }
         let name = sessionName(r.sessionId, cwd: r.cwd)
         notifier.approvalArrived(r, name: name)
-        AccessibilityNotification.Announcement(r.kind == .permission ? "\(name) wants to use \(r.toolName)"
-                                               : r.kind == .plan ? "\(name) has a plan for you" : "\(name) has a question").post()
+        // Says what it wants and how to answer, so it can be answered without looking.
+        let what = r.kind == .permission
+            ? "\(name) wants to \(r.toolName == "Bash" ? "run" : "use") \(r.toolName == "Bash" ? r.detail.split(separator: "\n").first.map { String($0.prefix(80)) } ?? "a command" : r.toolName)"
+            : r.kind == .plan ? "\(name) has a plan for you" : "\(name) asks: \(r.questions.first?.question ?? "a question")"
+        let how = r.kind != .permission ? "" : r.risk.map { ". Risky: it \($0). Allowing it takes a click." } ?? ". Command-Return allows, Command-Delete denies."
+        AccessibilityNotification.Announcement(what + how).post()
+    }
+
+    private func logAnswer(_ r: ApprovalRequest, _ a: ApprovalAnswer, via: LogEntry.Via) {
+        let answer: String = switch a {
+        case .allow(let always, let scope): r.kind == .plan ? "Approved the plan" : !always ? "Allowed" : scope == .session ? "Allowed for the session"
+            : scope == .project ? "Always allowed in \(Fmt.folderTitle(r.cwd))" : "Always allowed everywhere"
+        case .acceptEdits: r.kind == .plan ? "Approved, auto-accept edits" : "Auto-accepted edit"
+        case .deny: "Denied"
+        case .denyWith(let why): "Denied: \(why)"
+        case .answers(let a): a.values.joined(separator: "; ")
+        case .terminal: "Answered in the terminal"
+        }
+        let asked = r.kind == .question ? r.questions.map(\.question).joined(separator: " / ") : r.kind == .plan ? "Plan" : r.detail
+        record(LogEntry(kind: .answer, since: r.receivedAt, sessionId: r.sessionId, name: sessionName(r.sessionId, cwd: r.cwd), cwd: r.cwd,
+                        tool: r.kind == .permission ? r.toolName : r.kind.rawValue.capitalized, asked: String(asked.prefix(300)),
+                        answer: answer, via: via, risk: r.risk))
+    }
+
+    private func record(_ e: LogEntry) {
+        log.append(e)
+        let activityLog = self.activityLog
+        Task.detached { activityLog.append(e) }
     }
 
     static let editTools: Set<String> = ["Edit", "MultiEdit", "Write", "NotebookEdit"]
 
-    func approvePlan(_ r: ApprovalRequest, acceptEdits: Bool) {
+    func approvePlan(_ r: ApprovalRequest, acceptEdits: Bool, via: LogEntry.Via = .menu) {
         if acceptEdits { autoAcceptEdits.insert(r.sessionId) }
-        answer(r.id, .allow(always: false))
+        answer(r.id, .allow(always: false), via: via)
     }
 
     private func handle(_ e: AgentEvent) {
@@ -859,12 +1146,13 @@ final class AppModel {
         activity[sid] = a
     }
 
-    func answer(_ id: Int, _ a: ApprovalAnswer) {
+    func answer(_ id: Int, _ a: ApprovalAnswer, via: LogEntry.Via = .menu) {
         guard outcomes[id] == nil else { return }
         approvalServer?.answer(id, a)
         if let r = approvals.first(where: { $0.id == id }) {
-            if a != .terminal { away[r.sessionId] = nil }
+            if a != .terminal { away[r.sessionId] = nil; UserDefaults.standard.set(true, forKey: Self.answeredHereKey) }
             if case .allow(true, let scope) = a { logRules(r, scope) }
+            if r.sessionId != Self.testSessionId { logAnswer(r, a, via: a == .terminal ? .terminal : via) }
         }
         guard a != .terminal, approvals.contains(where: { $0.id == id }) else { removeApproval(id); return }
         outcomes[id] = a
@@ -915,7 +1203,7 @@ final class AppModel {
     // A notification posted before its category changed can still carry an Allow button.
     func answerFromNotification(_ id: Int, _ a: ApprovalAnswer) {
         if case .allow = a, approvals.first(where: { $0.id == id })?.risk != nil { openPrompt(id); return }
-        answer(id, a)
+        answer(id, a, via: .notification)
     }
 
     private func openPrompt(_ id: Int) {
@@ -934,7 +1222,8 @@ final class AppModel {
     }
 
     func sessionName(_ sessionId: String, cwd: String) -> String {
-        live.first { $0.sessionId == sessionId }.map(displayName) ?? Fmt.folderTitle(cwd)
+        if sessionId == Self.testSessionId { return "Agent Deck" }
+        return live.first { $0.sessionId == sessionId }.map(displayName) ?? Fmt.folderTitle(cwd)
     }
 
     // MARK: Health
@@ -949,6 +1238,10 @@ final class AppModel {
         let out = await Self.python(hookScript, "check")
         health = out.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? ["error": true]
         await checkNotifications()
+        if let cli, let v = try? await cli.run(["--version"], timeout: 15) { claudeVersion = Compatibility.version(v) }
+        let paths = self.paths
+        compat = await Task.detached { Compatibility.checks(paths) }.value
+        itermAllowed = await Task.detached { Automation.allowed(SessionWindow.itermBundleId) }.value
     }
 
     /// Unanswered counts as off too: until someone allows them, macOS drops every alert.

@@ -39,16 +39,18 @@ public struct ApprovalRequest: Identifiable, Equatable, Sendable {
         if kind == .question && questions.isEmpty { return nil }
         let detail: String
         var risk: String?
+        let cwd = p["cwd"] as? String ?? ""
         switch kind {
         case .permission:
             detail = summary(tool: tool, input: input)
             if tool == "Bash" { risk = Risk.of(command: detail) }
+            else if let path = (input["file_path"] ?? input["notebook_path"]) as? String { risk = Risk.of(editing: path, cwd: cwd) }
         case .plan: detail = input["plan"] as? String ?? ""
         case .question: detail = ""
         }
         return ApprovalRequest(
             id: id, kind: kind,
-            pid: (o["pid"] as? NSNumber)?.int32Value, sessionId: sid, cwd: p["cwd"] as? String ?? "", toolName: tool,
+            pid: (o["pid"] as? NSNumber)?.int32Value, sessionId: sid, cwd: cwd, toolName: tool,
             detail: String(detail.prefix(maxDetail)),
             description: (input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 },
             alwaysRules: kind == .permission ? alwaysRules(p["permission_suggestions"]) : [],
@@ -128,10 +130,33 @@ public enum Risk {
         (#"\bchmod\s+(-R\s+)?[0-7]*777\b"#, "makes files writable by everyone"),
         (#"(?i)\b(drop\s+(table|database|schema)|truncate\s+table)\s+[\w"`\[]"#, "deletes database data"),
         (#"\bfind\b[^;&|]*\s-delete\b"#, "deletes files"),
+        // .env.example and friends are templates, not secrets.
+        (#"\b(cat|less|more|head|tail|bat|grep|rg|awk|sed|cp|mv|scp|base64|xxd|strings|source|open)\b[^;&|]*(\.env(\.(?!example|sample|template|dist)\w+)?(\s|$|["'])|\.ssh/|\.aws/|\.netrc\b|\.npmrc\b|\.pypirc\b|id_(rsa|ed25519|ecdsa)\b|\.pem\b|\.p12\b|\.keychain)"#, "reads secrets"),
+        (start + #"(printenv|env)\s*($|[;&|>])"#, "prints your environment variables"),
+        (#"\b((npm|pnpm|yarn|bun)\s+publish|twine\s+upload|cargo\s+publish|gem\s+push|poetry\s+publish|docker\s+push|gh\s+release\s+create)\b"#, "publishes a package or release"),
+        (#"\b(kubectl\s+(apply|delete|replace|rollout|scale|drain)|terraform\s+(apply|destroy)|pulumi\s+(up|destroy)|helm\s+(install|upgrade|uninstall|rollback)|fly(ctl)?\s+deploy|(vercel|netlify)\b[^;&|]*\s--prod)\b"#, "changes live infrastructure"),
+        (#"\bcurl\b[^;&|]*(\s(-T|--upload-file)\s|\s(-d|--data|--data-binary|--data-raw|-F|--form)\s+['"]?[\w-]*=?@)"#, "uploads a file"),
+        (#"\b(scp|rsync)\b[^;&|]*\s([\w.-]+@)?[\w.-]+:\S*"#, "copies files to another machine"),
     ]
 
-    public static func of(command: String) -> String? {
-        rules.first { command.range(of: $0.pattern, options: .regularExpression) != nil }?.reason
+    /// Your own words to treat as risky (Settings → Prompts), matched anywhere in a command, any case.
+    public static let customKey = "riskyPatterns"
+    public static var custom: [String] {
+        (UserDefaults.standard.stringArray(forKey: customKey) ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    public static func of(command: String, custom: [String] = Risk.custom) -> String? {
+        if let r = rules.first(where: { command.range(of: $0.pattern, options: .regularExpression) != nil }) { return r.reason }
+        return custom.first { command.localizedCaseInsensitiveContains($0) }.map { "matches your rule “\($0)”" }
+    }
+
+    /// Temp folders and Claude Code's own plans and memory are where it's expected to write outside the project.
+    public static func of(editing path: String, cwd: String) -> String? {
+        guard !cwd.isEmpty, path.hasPrefix("/") else { return nil }
+        let p = (path as NSString).standardizingPath, root = (cwd as NSString).standardizingPath
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let fine = [root + "/", "/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/", home + "/.claude/projects/", home + "/.claude/plans/"]
+        return p == root || fine.contains(where: p.hasPrefix) ? nil : "edits a file outside this project"
     }
 }
 
