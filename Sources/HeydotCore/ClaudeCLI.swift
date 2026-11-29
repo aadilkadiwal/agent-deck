@@ -69,15 +69,11 @@ public struct ClaudeCLI: Sendable {
         }
     }
 
-    /// Variables Claude Code sets inside its own sessions. Passing them on would make a new session
-    /// think it is a child of another one (and skip saving its transcript).
-    static func cleanEnvironment(_ env: [String: String]) -> [String: String] {
-        env.filter { !$0.key.hasPrefix("CLAUDE") && $0.key != "CLAUDECODE" }
-    }
-
     @discardableResult
     public func run(_ args: [String], cwd: String? = nil, timeout: TimeInterval = 60) async throws -> String {
-        var env = Self.cleanEnvironment(ProcessInfo.processInfo.environment)
+        // Claude Code's own CLAUDE* variables would make a new session think it is a child of
+        // another one (and skip saving its transcript).
+        var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("CLAUDE") }
         env["PATH"] = "\(executable.deletingLastPathComponent().path):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         let r: Subprocess.Output
         do { r = try await Subprocess.run(executable, args, cwd: cwd, env: env, stderr: true, timeout: timeout) } catch {
@@ -338,9 +334,6 @@ public struct ClaudeCLI: Sendable {
     }
 
     @MainActor
-    public static func focusTerminal(pid: Int32, cwd: String) -> Bool { Terminals.focus(pid: pid, cwd: cwd) }
-
-    @MainActor
     public static func focusTerminal(pid: Int32, cwd: String) async -> Bool { await Terminals.focus(pid: pid, cwd: cwd) }
 
     public static func owningApp(pid: Int32) -> NSRunningApplication? {
@@ -366,8 +359,8 @@ public struct ClaudeCLI: Sendable {
 }
 
 /// Runs a tool and kills it if it outlives `timeout`. The sync form blocks its thread, so keep it off the main one.
-enum Subprocess {
-    struct Output: Sendable { let status: Int32; let output: Data; let timedOut: Bool }
+public enum Subprocess {
+    public struct Output: Sendable { public let status: Int32; public let output: Data; public let timedOut: Bool }
 
     static func run(_ exe: URL, _ args: [String], cwd: String? = nil, env: [String: String]? = nil,
                     stderr: Bool = false, timeout: TimeInterval) throws -> Output {
@@ -395,8 +388,8 @@ enum Subprocess {
         return Output(status: p.terminationStatus, output: data, timedOut: timedOut)
     }
 
-    static func run(_ exe: URL, _ args: [String], cwd: String? = nil, env: [String: String]? = nil,
-                    stderr: Bool = false, timeout: TimeInterval) async throws -> Output {
+    public static func run(_ exe: URL, _ args: [String], cwd: String? = nil, env: [String: String]? = nil,
+                           stderr: Bool = false, timeout: TimeInterval) async throws -> Output {
         try await withCheckedThrowingContinuation { c in
             DispatchQueue.global().async {
                 c.resume(with: Result { try run(exe, args, cwd: cwd, env: env, stderr: stderr, timeout: timeout) })

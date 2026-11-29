@@ -47,7 +47,6 @@ struct SettingsView: View {
                 switch state {
                 case "ok": Label("Working", systemImage: "checkmark.circle.fill").foregroundStyle(Tone.okText)
                 case "missing": Label("Not set up", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.warnText)
-                case "absent": Text("Not installed").foregroundStyle(.secondary)
                 default: ProgressView().controlSize(.small)
                 }
             }

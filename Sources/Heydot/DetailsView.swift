@@ -4,9 +4,8 @@ import CoreImage
 import HeydotCore
 import SwiftUI
 
-enum DetailsTab: String, CaseIterable, Identifiable {
+enum DetailsTab: String {
     case sessions, waiting, usage
-    var id: String { rawValue }
 }
 
 enum SidebarItem: Hashable {
@@ -516,7 +515,7 @@ struct SessionsTab: View {
                            confirmTitle: "Stop", destructive: true, cancel: { stopping = nil }) { stopping = nil; model.stop(s) }
             } else if let r = renaming {
                 Text("Rename \(r.name):").lineLimit(1)
-                RenameField(initial: r.name) { name in
+                EntryField(placeholder: "Name", initial: r.name, button: "Save") { name in
                     renaming = nil
                     guard let name else { return }
                     if let s = r.live { model.rename(s, to: name) } else if let h = r.saved { model.rename(h, to: name) }
@@ -742,17 +741,14 @@ struct ConversationView: View {
                 .background(RoundedRectangle(cornerRadius: Radius.row).fill(e.kind == .prompt ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06)))
                 .help(e.at.map { Fmt.clock($0) } ?? "")
                 .accessibilityLabel("\(e.kind == .prompt ? "You" : "Claude"): \(e.text)")
-        case .tool:
-            Label { Text(e.text).lineLimit(1).truncationMode(.middle) } icon: { Image(systemName: "chevron.right") }
-                .font(.subheadline.monospaced()).foregroundStyle(.secondary)
-                .labelStyle(TightLabel())
-                .padding(.leading, 4)
-                .help(e.text)
-        case .command:
-            Label { Text(e.text).lineLimit(1) } icon: { Image(systemName: "terminal") }
-                .font(.subheadline.monospaced()).foregroundStyle(.secondary)
-                .labelStyle(TightLabel())
-                .padding(.leading, 4)
+        case .tool, .command:
+            HStack(spacing: 4) {
+                Image(systemName: e.kind == .tool ? "chevron.right" : "terminal").font(.system(size: 9, weight: .semibold))
+                Text(e.text).lineLimit(1).truncationMode(.middle)
+            }
+            .font(.subheadline.monospaced()).foregroundStyle(.secondary)
+            .padding(.leading, 4)
+            .help(e.text)
         }
     }
 
@@ -779,12 +775,6 @@ struct ConversationView: View {
 
     private func relative(_ path: String) -> String {
         path.hasPrefix(folder + "/") ? String(path.dropFirst(folder.count + 1)) : Fmt.shortPath(path)
-    }
-}
-
-private struct TightLabel: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 4) { configuration.icon.font(.system(size: 9, weight: .semibold)); configuration.title }
     }
 }
 
@@ -1115,10 +1105,6 @@ struct UsageHeatmapView: View {
     private func summary(_ m: UsageHeatmap) -> String { busiest(m) + hits(m) }
 
     private func hour(_ h: Int) -> String {
-        var c = DateComponents()
-        c.hour = h % 24
-        let f = DateFormatter()
-        f.setLocalizedDateFormatFromTemplate("j")
-        return Calendar.current.date(from: c).map(f.string(from:)) ?? "\(h)"
+        Calendar.current.date(bySettingHour: h % 24, minute: 0, second: 0, of: .now)?.formatted(.dateTime.hour()) ?? "\(h)"
     }
 }
