@@ -151,10 +151,16 @@ public struct ClaudeCLI: Sendable {
                 throw Failure.failed("The phone connection didn't start. Have a look at the session's window.")
             }
         } else {
-            // When it's already on, the command opens a menu: Disconnect sits two rows above the default.
-            guard await waitFor(timeout: 5, { (try? win.screen())?.contains("Disconnect this session") == true }) else {
+            // Once connected, the command opens a menu with Disconnect two rows above the default. While the
+            // connection is still settling it disconnects at once instead, with no menu.
+            var menu = false
+            guard await waitFor(timeout: 5, {
+                if (try? win.screen())?.contains("Disconnect this session") == true { menu = true; return true }
+                return pidFile(pid)?.isOnPhone == false
+            }) else {
                 throw Failure.failed("The phone menu didn't open. Have a look at the session's window.")
             }
+            guard menu else { return }
             try win.chooseAbove(2)
             guard await waitForPhone(pid: pid, on: false, timeout: 8) else {
                 throw Failure.failed("Couldn't tell whether the phone disconnected. Have a look at the session's window.")

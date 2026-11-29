@@ -236,8 +236,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let decide = { [weak self] (a: ApprovalAnswer) -> Void in self?.model?.answer(r.id, a, via: .notch) }
         let review = { () -> Void in StatusMenu.open() }
         var alert = PeekAlert(id: "approval-\(r.id)", kind: r.risk != nil ? .risky : .needs, title: title)
-        alert.tag = waited.map { "Still waiting · \(Fmt.span($0))" } ?? r.risk.map { "Risky · \($0)" }
+        let riskTag: String? = r.customRule != nil ? "Risky · your rule" : r.risk.map { "Risky · \($0)" }
+        alert.tag = waited.map { "Still waiting · \(Fmt.span($0))" } ?? riskTag
             ?? (r.kind == .question ? (r.questions.count == 1 ? "Question" : "\(r.questions.count) questions") : r.kind == .plan ? "Plan to review" : nil)
+        if let word = r.customRule { alert.meta = "Contains “\(word)”" }
         alert.soft = waited != nil
         switch r.kind {
         case .permission:
@@ -247,6 +249,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                    .init(title: "Deny", style: .primary, done: "Denied") { decide(.deny) }]
                 : [.init(title: "Deny", done: "Denied") { decide(.deny) }]
                     + (r.alwaysLabel == nil ? [] : [.init(title: "For this session", done: "Allowed for this session") { decide(.allow(always: true)) }])
+                    + (r.directoryLabel.map { [.init(title: "Allow \($0)", done: "Allowed for this session") { decide(.allowDirectories) }] } ?? [])
                     + [.init(title: "Allow", style: .primary, done: "Allowed") { decide(.allow(always: false)) }]
         case .plan:
             alert.lines = Array(body.split(separator: "\n").map {
