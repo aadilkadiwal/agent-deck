@@ -3,13 +3,8 @@ import SwiftUI
 
 struct SectionHeader: View {
     let title: String
-    var trailing: String?
     var body: some View {
-        HStack {
-            Text(title)
-            Spacer()
-            if let trailing { Text(trailing) }
-        }
+        Text(title).frame(maxWidth: .infinity, alignment: .leading)
         .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
         .padding(.horizontal, 8).padding(.vertical, 4)
     }
@@ -55,11 +50,10 @@ struct StateDot: View {
 
 struct Pill: View {
     let text: String
-    var color: Color = Tone.waiting
     var body: some View {
-        Text(text).font(.subheadline.weight(.bold)).foregroundStyle(color)
+        Text(text).font(.subheadline.weight(.bold)).foregroundStyle(Tone.waiting)
             .padding(.horizontal, 5).padding(.vertical, 1)
-            .background(Capsule().fill(color.opacity(0.18)))
+            .background(Capsule().fill(Tone.waiting.opacity(0.18)))
     }
 }
 
@@ -117,51 +111,30 @@ struct PressableStyle: ButtonStyle {
     }
 }
 
-struct RenameField: View {
-    let initial: String
+/// Rename and Reply. An unchanged name comes back as nil, the same as Cancel.
+struct EntryField: View {
+    let placeholder: String
+    var initial = ""
+    let button: String
     let done: (String?) -> Void
     @State private var text = ""
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField("Name", text: $text)
+        TextField(placeholder, text: $text)
             .textFieldStyle(.roundedBorder)
             .focused($focused)
-            .onSubmit { save() }
+            .onSubmit { submit() }
             .onAppear { text = initial; focused = true }
         Button("Cancel") { done(nil) }
-        Button("Save") { save() }.keyboardShortcut(.defaultAction)
+        Button(button) { submit() }.keyboardShortcut(.defaultAction)
             .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
     }
 
-    private func save() {
+    private func submit() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         done(t == initial ? nil : t)
-    }
-}
-
-struct ReplyField: View {
-    let queued: Bool
-    let done: (String?) -> Void
-    @State private var text = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        TextField("Reply to Claude", text: $text)
-            .textFieldStyle(.roundedBorder)
-            .focused($focused)
-            .onSubmit { send() }
-            .onAppear { focused = true }
-        Button("Cancel") { done(nil) }
-        Button(queued ? "Queue" : "Send") { send() }.keyboardShortcut(.defaultAction)
-            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-    }
-
-    private func send() {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        done(t)
     }
 }
 
@@ -268,7 +241,6 @@ struct ActivityLine: View {
 
 struct Callout<Content: View>: View {
     let tint: Color
-    var outlined = false
     var alignment = VerticalAlignment.center
     @ViewBuilder let content: Content
 
@@ -276,7 +248,6 @@ struct Callout<Content: View>: View {
         HStack(alignment: alignment, spacing: 8) { content }
             .padding(8)
             .background(RoundedRectangle(cornerRadius: Radius.row).fill(tint.opacity(0.12)))
-            .overlay { if outlined { RoundedRectangle(cornerRadius: Radius.row).strokeBorder(tint.opacity(0.5)) } }
     }
 }
 

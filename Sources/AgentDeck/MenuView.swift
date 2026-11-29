@@ -29,7 +29,6 @@ struct MenuView: View {
     @FocusState private var searchFocused: Bool
     @FocusState private var listFocused: Bool
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.openSettings) private var openSettings
 
     enum Confirm: Equatable {
         case stop(LiveSession), openWithPhone(LiveSession), clearContext(LiveSession), compact(LiveSession), delete(HistorySession)
@@ -166,29 +165,24 @@ struct MenuView: View {
             }
             .onKeyPress(.escape) { escape(); return .handled }
             .background {
-                // ⌘F: jump to search.
-                Button("") { showingNew = false; searchAsked = true; searchFocused = true }
-                    .keyboardShortcut("f").opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
-                Button("") { Task { await model.refreshNow() } }
-                    .keyboardShortcut("r").opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
-                Button("") { openActions() }
-                    .keyboardShortcut("k").opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
-                Button("") { settings() }
-                    .keyboardShortcut(",").opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
-                Button("") { tab = .running }
-                    .keyboardShortcut("1").opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
-                Button("") { tab = .recent }
-                    .keyboardShortcut("2").opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
-                // ⌘⌫ and ⌘. are key equivalents, so onKeyPress never sees them. ⌘⌫ only ever denies a prompt
-                // (in a text field it keeps its usual job); stopping a session is ⌘., so one chord never means two things.
-                Button("") {
-                    if typing { NSApp.sendAction(#selector(NSResponder.deleteToBeginningOfLine(_:)), to: nil, from: nil); return }
-                    guard !actionsOpen, case .card(let id) = cursor else { return }
-                    _ = denyCard(id)
+                Group {
+                    Button("") { showingNew = false; searchAsked = true; searchFocused = true }.keyboardShortcut("f")
+                    Button("") { Task { await model.refresh(history: true, agents: true) } }.keyboardShortcut("r")
+                    Button("") { openActions() }.keyboardShortcut("k")
+                    Button("") { model.showSettings?() }.keyboardShortcut(",")
+                    Button("") { tab = .running }.keyboardShortcut("1")
+                    Button("") { tab = .recent }.keyboardShortcut("2")
+                    // ⌘⌫ and ⌘. are key equivalents, so onKeyPress never sees them. ⌘⌫ only ever denies a prompt
+                    // (in a text field it keeps its usual job); stopping a session is ⌘., so one chord never means two things.
+                    Button("") {
+                        if typing { NSApp.sendAction(#selector(NSResponder.deleteToBeginningOfLine(_:)), to: nil, from: nil); return }
+                        guard !actionsOpen, case .card(let id) = cursor else { return }
+                        _ = denyCard(id)
+                    }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                    Button("") { if !actionsOpen && !typing { _ = rowKey(".", command: true) } }.keyboardShortcut(".", modifiers: .command)
                 }
-                .keyboardShortcut(.delete, modifiers: .command).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
-                Button("") { if !actionsOpen && !typing { _ = rowKey(".", command: true) } }
-                    .keyboardShortcut(".", modifiers: .command).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+                .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
             }
             .onAppear {
                 model.menuOpen = true
@@ -291,7 +285,7 @@ struct MenuView: View {
         let waiting = cards.count + waitingRows.count
         let hit = model.limitHit
         return HStack(spacing: 12) {
-            Button { showDetails(tab: .usage) } label: {
+            Button { model.showDetails?(.usage) } label: {
                 Dot(mood: allClear ? .done : model.mood(for: model.closestWindow), percent: model.shownPercent, size: 36, celebrate: false)
             }
             .buttonStyle(.plain)
@@ -414,7 +408,7 @@ struct MenuView: View {
     @ViewBuilder private var usage: some View {
         if let u = model.usage {
             let stale = Date().timeIntervalSince(u.updatedAt) > 600
-            Button { showDetails(tab: .usage) } label: {
+            Button { model.showDetails?(.usage) } label: {
                 VStack(spacing: 8) {
                     if let w = u.fiveHour { Meter(window: w, forecast: model.forecast(w)) }
                     if let w = u.weekly { Meter(window: w, forecast: model.forecast(w)) }
@@ -567,7 +561,7 @@ struct MenuView: View {
         } else {
             ForEach(closed) { h in closedRowWithConfirm(h).transition(.opacity) }
             if !searching && model.closed.count > closed.count {
-                Button { showDetails(tab: .sessions) } label: {
+                Button { model.showDetails?(.sessions) } label: {
                     HStack(spacing: 4) {
                         Text("All \(model.closed.count) in Details")
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
@@ -857,7 +851,7 @@ struct MenuView: View {
                            confirmTitle: "Open", cancel: { confirm = nil }) { confirm = nil; model.phoneOn(s) }
             case .renameLive(let s):
                 HStack(spacing: 8) {
-                    RenameField(initial: model.displayName(s)) { name in confirm = nil; if let name { model.rename(s, to: name) } }
+                    EntryField(placeholder: "Name", initial: model.displayName(s), button: "Save") { name in confirm = nil; if let name { model.rename(s, to: name) } }
                 }
             case .reply(let s):
                 VStack(alignment: .leading, spacing: 4) {
@@ -865,7 +859,7 @@ struct MenuView: View {
                         Text("Claude: \(replyContext)").font(.subheadline).foregroundStyle(.secondary).lineLimit(2).help(replyContext)
                     }
                     HStack(spacing: 8) {
-                        ReplyField(queued: s.state == .busy) { text in confirm = nil; if let text { model.reply(s, text) } }
+                        EntryField(placeholder: "Reply to Claude", button: s.state == .busy ? "Queue" : "Send") { text in confirm = nil; if let text { model.reply(s, text) } }
                     }
                     Text(s.state == .busy ? "It's working, so this goes out when it finishes · Esc cancels" : "Types it into its terminal tab and presses Return · Esc cancels")
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -873,7 +867,7 @@ struct MenuView: View {
                 .task(id: s.sessionId) { replyContext = await model.lastReplyLine(s.sessionId) }
             case .renameClosed(let h):
                 HStack(spacing: 8) {
-                    RenameField(initial: h.name) { name in confirm = nil; if let name { model.rename(h, to: name) } }
+                    EntryField(placeholder: "Name", initial: h.name, button: "Save") { name in confirm = nil; if let name { model.rename(h, to: name) } }
                 }
             case .delete(let h):
                 DeleteConfirm(model: model, sessions: [h], compact: true) { confirm = nil }
@@ -897,7 +891,7 @@ struct MenuView: View {
                 Button { showingNew.toggle() } label: { Label(showingNew ? "Back" : "New session…", systemImage: showingNew ? "chevron.left" : "plus") }
                     .keyboardShortcut("n")
                 Spacer()
-                Button("View details…") { showDetails(tab: .sessions) }
+                Button("View details…") { model.showDetails?(.sessions) }
                 Menu {
                     if let until = Notifier.snoozedUntil(snoozeTime) {
                         Button("Alerts snoozed until \(Fmt.clock(until))") {}.disabled(true)
@@ -908,7 +902,7 @@ struct MenuView: View {
                     Toggle(AppModel.keepAwakeTitle, isOn: Binding(get: { UserDefaults.standard.bool(forKey: AppModel.keepAwakeKey) },
                                                                   set: { model.setKeepAwake($0) }))
                     Divider()
-                    Button("Settings…") { settings() }
+                    Button("Settings…") { model.showSettings?() }
                     Divider()
                     Button("Quit Agent Deck") { NSApp.terminate(nil) }
                 } label: { Image(systemName: "gearshape") }
@@ -1033,15 +1027,6 @@ struct MenuView: View {
         }
     }
 
-    private func showDetails(tab: DetailsTab) {
-        model.showDetails?(tab)
-    }
-
-    private func settings() {
-        StatusMenu.close()
-        openSettings()
-        NSApp.activate(ignoringOtherApps: true)
-    }
 }
 
 struct ClosedPreview: View {

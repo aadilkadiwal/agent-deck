@@ -9,8 +9,6 @@ public struct RecentUse: Equatable, Sendable {
 
     // ponytail: reads the last 4 MB of each transcript; a session writing more than that in an hour is undercounted.
     public static func load(_ files: [String: URL], since: Date) -> RecentUse {
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var r = RecentUse()
         for (id, url) in files {
             guard let h = try? FileHandle(forReadingFrom: url) else { continue }
@@ -27,7 +25,7 @@ public struct RecentUse: Equatable, Sendable {
                 case "user" where o["isMeta"] as? Bool != true && !isToolResult(msg): stopped = false
                 default: continue
                 }
-                guard let ts = (o["timestamp"] as? String).flatMap(iso.date(from:)), ts >= since,
+                guard let ts = (o["timestamp"] as? String).flatMap(Date.iso), ts >= since,
                       let u = msg?["usage"] as? [String: Any] else { continue }
                 if let mid = msg?["id"] as? String, !seen.insert(mid).inserted { continue }
                 let n = ["input_tokens", "output_tokens", "cache_creation_input_tokens"].reduce(0) { $0 + ((u[$1] as? NSNumber)?.intValue ?? 0) }

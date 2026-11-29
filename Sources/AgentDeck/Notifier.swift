@@ -18,17 +18,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// A reply shorter than this isn't worth a "finished" notification.
     static let longTask: TimeInterval = 60
 
-    var onOpen: ((String) -> Void)?
-    var onAnswer: ((Int, ApprovalAnswer) -> Void)?
-    var onSwitch: (() -> Void)?
-    var onDecide: ((Int, ApprovalAnswer) -> Void)?
-    var onReview: (() -> Void)?
-    var peek: ((PeekAlert) -> Bool)?
-    var hasApproval: ((String) -> Bool)?
-    var lastReply: ((String) async -> String?)?
-    var awayLine: ((String) -> String?)?
-    var canReply: ((String) -> Bool)?
-    var onReply: ((String) -> Void)?
+    weak var model: AppModel?
     private var busySince: [String: Date] = [:]
     private var lastCelebrated: Date?
     private var held: [Held] = []
@@ -89,7 +79,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             let prev = before[s.sessionId]
             // A permission prompt mid-task is still the same task, so the start time survives until idle.
             if s.state == .busy, busySince[s.sessionId] == nil { busySince[s.sessionId] = now }
-            if s.state == .blocked, prev != nil, prev?.state != .blocked, enabled(Key.waiting), hasApproval?(s.sessionId) != true {
+            if s.state == .blocked, prev != nil, prev?.state != .blocked, enabled(Key.waiting), model?.approvals.contains(where: { $0.sessionId == s.sessionId }) != true {
                 post(PeekAlert(id: "wait-\(s.sessionId)", kind: .needs, title: name(s), meta: s.waitingFor.flatMap { $0.isEmpty || $0 == "input needed" ? nil : "Needs you: \($0)" },
                                actions: [show(s.sessionId)]),
                      body: Self.waitingReason(s.waitingFor) ?? "Waiting for you", sessionId: s.sessionId)
@@ -102,10 +92,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 let big = now.timeIntervalSince(start) >= 600 || !(lastCelebrated.map(Calendar.current.isDateInToday) ?? false)
                 if big { lastCelebrated = now }
                 let sid = s.sessionId, title = name(s)
-                let actions = (canReply?(sid) == true ? [PeekAlert.Action(title: "Reply…") { [weak self] in self?.onReply?(sid) }] : []) + [show(sid)]
-                let did = awayLine?(sid)
+                let actions = (model?.canReply(sid) == true ? [PeekAlert.Action(title: "Reply…") { [weak self] in self?.model?.replyFromAlert(sid) }] : []) + [show(sid)]
+                let did = model?.takeAwayCounts(sid)
                 Task { [weak self] in
-                    let line = await self?.lastReply?(sid)
+                    let line = await self?.model?.lastReplyLine(sid)
                     let lines = [line, did].compactMap { $0 }
                     self?.post(PeekAlert(id: "done-\(sid)", kind: .done, title: title, meta: ([took] + [did].compactMap { $0 }).joined(separator: " · "),
                                          lines: [line].compactMap { $0 }, actions: actions, celebrate: big),
@@ -178,11 +168,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private func switchActions(_ canSwitch: Int) -> [PeekAlert.Action] {
         guard canSwitch > 0 else { return [] }
         return [PeekAlert.Action(title: "Not now") {},
-                PeekAlert.Action(title: "Switch to Sonnet", style: .primary, done: "Switching to Sonnet…") { [weak self] in self?.onSwitch?() }]
+                PeekAlert.Action(title: "Switch to Sonnet", style: .primary, done: "Switching to Sonnet…") { [weak self] in self?.model?.switchToSonnet() }]
     }
 
     private func show(_ sessionId: String) -> PeekAlert.Action {
-        PeekAlert.Action(title: "Show", style: .primary) { [weak self] in self?.onOpen?(sessionId) }
+        PeekAlert.Action(title: "Show", style: .primary) { [weak self] in self?.model?.openSession(id: sessionId) }
     }
 
     func continued(done: [String], failed: [String]) {
@@ -222,8 +212,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         case .question:
             (title, body, category) = ("\(name) asks", r.questions.map(\.question).joined(separator: "\n"), nil)
         }
-        let decide = { [weak self] (a: ApprovalAnswer) -> Void in self?.onDecide?(r.id, a) }
-        let review = { [weak self] () -> Void in self?.onReview?() }
+        let decide = { [weak self] (a: ApprovalAnswer) -> Void in self?.model?.answer(r.id, a) }
+        let review = { () -> Void in StatusMenu.open() }
         var alert = PeekAlert(id: "approval-\(r.id)", kind: r.risk != nil ? .risky : .needs, title: title)
         alert.tag = waited.map { "Still waiting · \(Fmt.span($0))" } ?? r.risk.map { "Risky · \($0)" }
             ?? (r.kind == .question ? (r.questions.count == 1 ? "Question" : "\(r.questions.count) questions") : r.kind == .plan ? "Plan to review" : nil)
@@ -274,13 +264,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             }
             alert.quiet = true
         }
-        if peek?(alert) == true { return }
+        if model?.peek(alert) == true { return }
         let center = UNUserNotificationCenter.current()
         let content = UNMutableNotificationContent()
         content.title = title ?? alert.title
         content.body = body
         content.sound = alert.quiet ? nil : UNNotificationSound(named: UNNotificationSoundName("\(alert.kind.sound).wav"))
-        if alert.kind.isLimit, let png = Dot.png(mood: alert.kind.mood, percent: alert.percent) {
+        if alert.kind.isLimit, let png = Dot.png(mood: alert.kind, percent: alert.percent) {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("agent-deck-\(UUID().uuidString).png")
             if (try? png.write(to: url)) != nil, let a = try? UNNotificationAttachment(identifier: "dot", url: url) { content.attachments = [a] }
         }
@@ -305,11 +295,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let answers: [String: ApprovalAnswer] = ["allow": .allow(always: false), "always": .allow(always: true), "deny": .deny]
         Task { @MainActor in
             if action == "switch" {
-                self.onSwitch?()
+                self.model?.switchToSonnet()
             } else if let approval, let answer = answers[action] {
-                self.onAnswer?(approval, answer)
+                self.model?.answerFromNotification(approval, answer)
             } else if action == UNNotificationDefaultActionIdentifier, let id {
-                self.onOpen?(id)
+                self.model?.openSession(id: id)
             }
             completionHandler()
         }

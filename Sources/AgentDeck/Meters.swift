@@ -16,14 +16,7 @@ enum Motion {
 
 enum SessionColor {
     // No purples, so a session is never mistaken for the brand violet.
-    private static let palette: [Color] = [.teal, .pink, .indigo, .cyan, adaptive(light: (0.39, 0.45, 0.55), dark: (0.58, 0.64, 0.74))]
-
-    private static func adaptive(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let c = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
-        })
-    }
+    private static let palette: [Color] = [.teal, .pink, .indigo, .cyan, Tone.adaptive(light: (0.39, 0.45, 0.55), dark: (0.58, 0.64, 0.74))]
 
     static func of(_ sessionId: String) -> Color {
         // String.hashValue changes every launch; this doesn't.
@@ -118,7 +111,7 @@ enum Tone {
     static let riskText = adaptive(light: (0.79, 0.11, 0.08), dark: (1.0, 0.41, 0.38))
     static let okText = done
 
-    private static func adaptive(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
+    static func adaptive(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let c = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
