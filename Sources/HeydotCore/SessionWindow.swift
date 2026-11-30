@@ -16,7 +16,7 @@ public struct SessionWindow: Sendable {
         public var errorDescription: String? {
             switch self {
             case .unsupportedHost:
-                return "This session isn't in iTerm or tmux, so Heydot can't type into it. Type the command there yourself."
+                return "This session isn't in iTerm or tmux. Type the command in its terminal yourself."
             case .notFound: return "Couldn't find this session's window."
             case .notAllowed:
                 return "Heydot isn't allowed to control iTerm. Turn it on in System Settings → Privacy & Security → Automation."

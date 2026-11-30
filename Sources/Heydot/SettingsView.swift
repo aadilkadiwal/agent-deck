@@ -95,7 +95,7 @@ struct SettingsView: View {
         Section {
             ShortcutRecorder(model: model)
         } header: { Text("From any app") } footer: {
-            Note("The only Heydot shortcut that works outside it. It opens the menu with the oldest prompt selected, so ⌘⏎ answers it and Esc closes it. If another app uses the same shortcut, both respond.")
+            Note("The only Heydot shortcut that works outside it. It opens the menu on the oldest prompt. ⌘⏎ answers it and Esc closes it. If another app uses the same shortcut, both respond.")
         }
         Section {
             LabeledContent("Move, then open or show in the terminal") { Keys("↑ ↓", "⏎") }
@@ -175,7 +175,7 @@ struct SettingsView: View {
                     }
                 }
             } header: { Text("Rules you allowed from Heydot") } footer: {
-                Note("Remove takes a rule out of Claude Code's settings, so it asks again. Session-only rules end with their session.")
+                Note("Remove takes the rule out of Claude Code's settings and it asks again. Session-only rules end with their session.")
             }
         }
 
@@ -184,7 +184,7 @@ struct SettingsView: View {
                 ForEach(TerminalApp.allCases.filter { $0.isInstalled || $0.rawValue == terminalApp }) { Text($0.title).tag($0.rawValue) }
             }
             if terminalApp != TerminalApp.iterm.rawValue {
-                Note("Reply, rename, compact, clear and phone type into a session, so they work for sessions in iTerm, and in tmux in any terminal.")
+                Note("Reply, rename, compact, clear and phone type into the session. They work in iTerm, and in tmux in any terminal.")
             }
             Toggle(AppModel.keepAwakeTitle, isOn: Binding(get: { keepAwake }, set: { keepAwake = $0; model.setKeepAwake($0) }))
             Toggle("Show when Claude is having problems", isOn: Binding(get: { checkStatus }, set: { checkStatus = $0; model.checkServiceStatus(every: 0) }))
@@ -248,7 +248,7 @@ struct SettingsView: View {
             .help(peekPlacement == PeekPlacement.banners.rawValue ? "Previews show Heydot's own alerts. macOS notifications look like any other app's." : "")
         } header: { Text("Alerts") } footer: {
             Note(peekPlacement == PeekPlacement.banners.rawValue
-                 ? "macOS shows them like any other app's notifications, so Focus and Notification settings apply. Preview needs Heydot's own alerts."
+                 ? "macOS shows them like any other notification, and Focus and Notification settings apply. Preview needs Heydot's own alerts."
                  : "Without a notch they drop from Dot in the menu bar. They never show in screen sharing. In a Focus only prompts get through, quietly. When you're away, they arrive as macOS notifications.")
         }
         Section {
@@ -265,7 +265,7 @@ struct SettingsView: View {
                 .onChange(of: warnLevel) { model.recheckLimits() }
             }
         } header: { Text("Alert me when") } footer: {
-            Note("Limits are shared by everyone on your Claude account, so a warning can come while this Mac is quiet.")
+            Note("Everyone on your Claude account shares these limits. A warning can come while this Mac is quiet.")
         }
     }
 
@@ -274,7 +274,7 @@ struct SettingsView: View {
             if let st = model.storage {
                 StorageBar(parts: [("Conversations", st.conversations, Color.primary.opacity(0.7)), ("Scratchpads", st.scratchpads, Color.primary.opacity(0.42)), ("Undo backups", st.undoBackups, Color.primary.opacity(0.22))])
                 HStack {
-                    Text(st.orphans.isEmpty ? "No leftovers. Nice and tidy."
+                    Text(st.orphans.isEmpty ? "No leftovers."
                          : "\(Fmt.count(st.orphans.count, "leftover")) from deleted sessions · \(Fmt.bytes(st.orphanBytes))")
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -351,7 +351,7 @@ struct SettingsView: View {
                 .disabled(model.setupTest != nil && model.setupTest?.answered == .waiting)
             }
         } header: { Text("Test my setup") } footer: {
-            Note("Sends a harmless prompt through Claude Code's hook, the same way a real one comes. Answer the TEST card in the menu. Nothing runs.")
+            Note("Sends a test prompt through Claude Code's hook, the same way a real one comes. Answer the TEST card in the menu. Nothing runs.")
         }
 
         Section {
@@ -370,7 +370,7 @@ struct SettingsView: View {
             LabeledContent("Usage numbers", value: model.usageSourceText)
         } header: { Text("Claude Code") } footer: {
             Note(model.compat.contains { !$0.ok }
-                 ? "A Claude Code update changed a file Heydot reads, so that part is paused. The rest keeps working. Updating Heydot usually fixes it."
+                 ? "A Claude Code update changed a file Heydot reads. That part is paused and the rest keeps working. Updating Heydot usually fixes it."
                  : "Heydot reads files Claude Code writes. If an update changes one, only that part pauses and this page says which.")
         }
 
@@ -423,7 +423,7 @@ struct SettingsView: View {
                      : "\(String(format: "%.1f", cpu / (up / 3600))) s of CPU an hour, over \(Fmt.duration(up))")
                     .monospacedDigit().foregroundStyle(.secondary)
             }
-            .help("CPU time Heydot has used since it opened. With nothing running it checks less often.")
+            .help("CPU time Heydot has used since it opened. It checks less often with nothing running, on battery and with the screen off.")
             HStack {
                 Button("Send feedback…") { Feedback.open() }
                 Button("Source code") { NSWorkspace.shared.open(URL(string: Feedback.repo)!) }
@@ -435,7 +435,7 @@ struct SettingsView: View {
 
         Section {
             LabeledContent("status.claude.com", value: "every few minutes, only while a session works or the menu is open")
-            LabeledContent("Anthropic's usage numbers", value: "every 10 minutes, only when no Claude Code on this Mac sends them")
+            LabeledContent("Anthropic's usage numbers", value: "at most every 10 minutes, when this Mac hasn't had a reply in 5 minutes or a limit just reset")
             LabeledContent("Updates", value: "git fetch, when you check")
         } header: { Text("What leaves your Mac") } footer: {
             Note("Nothing else. No account, no analytics, no server of ours. Everything else Heydot shows is read from files Claude Code already writes on this Mac.")
@@ -556,7 +556,7 @@ private struct ShortcutRecorder: View {
         if let problem {
             Label(problem, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(Tone.warnText)
         } else if current != nil && model.menuHotkeyFailed {
-            Label("macOS wouldn't let Heydot use \(current?.title ?? "it"), so it does nothing. Pick another one.", systemImage: "exclamationmark.triangle.fill")
+            Label("macOS wouldn't let Heydot use \(current?.title ?? "it"). Pick another one.", systemImage: "exclamationmark.triangle.fill")
                 .font(.callout).foregroundStyle(Tone.warnText)
         }
     }

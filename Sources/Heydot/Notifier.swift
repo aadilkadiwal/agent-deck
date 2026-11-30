@@ -180,7 +180,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let body = [done.isEmpty ? nil : "Continued \(done.joined(separator: ", "))",
                     failed.isEmpty ? nil : "Couldn't type into \(failed.joined(separator: ", ")), so continue it yourself"]
         let lines = body.compactMap { $0 }
-        post(PeekAlert(id: "continued-\(Date().timeIntervalSince1970)", kind: .back, title: "Your limit reset. You're good to go.", lines: lines),
+        post(PeekAlert(id: "continued-\(Date().timeIntervalSince1970)", kind: .back, title: "Your limit reset.", lines: lines),
              body: lines.joined(separator: "\n"), sessionId: nil)
     }
 

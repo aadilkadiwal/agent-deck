@@ -30,18 +30,18 @@ public enum Compatibility {
         let pidFiles = ((try? fm.contentsOfDirectory(at: paths.sessionsDir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
         let parsed = pidFiles.filter { (try? Data(contentsOf: $0)).flatMap(LiveSessions.parsePidFile) != nil }
         out.append(Check(id: "sessions", title: "Running sessions",
-                         problem: !pidFiles.isEmpty && parsed.isEmpty ? "Claude Code's session files changed shape, so running sessions don't show." : nil))
+                         problem: !pidFiles.isEmpty && parsed.isEmpty ? "A Claude Code update hid running sessions. Updating Heydot usually fixes it." : nil))
 
         let status = try? Data(contentsOf: paths.statusFile)
         let usageProblem: String? = status.map { UsageSnapshot.parse($0, updatedAt: Date()) == nil && !$0.isEmpty
-            ? "The status line no longer carries usage numbers, so the bars are paused." : nil } ?? nil
+            ? "A Claude Code update took usage numbers out of the status line. The bars are paused." : nil } ?? nil
         out.append(Check(id: "usage", title: "Usage bars", problem: usageProblem))
 
         let newest = newestTranscript(paths)
         let transcriptProblem: String? = newest.flatMap { url -> String? in
             guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 2048 else { return nil }
             let s = HistoryScanner.parse(url: url, mtime: Date(), size: Int64(size), folderSlug: "")
-            return s?.firstAt == nil ? "Transcripts changed shape, so history and the conversation view may be empty." : nil
+            return s?.firstAt == nil ? "A Claude Code update changed transcripts. History and conversations may be empty." : nil
         }
         out.append(Check(id: "history", title: "History and conversations", problem: transcriptProblem))
         return out
