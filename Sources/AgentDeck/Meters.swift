@@ -8,7 +8,6 @@ enum Level {
 
 enum Motion {
     static let pulse = 1.6
-    static func beat(_ d: Date) -> Double { (d.timeIntervalSinceReferenceDate / pulse).truncatingRemainder(dividingBy: 1) }
     static func fast(_ reduced: Bool) -> Animation { .easeOut(duration: reduced ? 0.15 : 0.12) }
     static func snappy(_ reduced: Bool) -> Animation { reduced ? .easeOut(duration: 0.15) : .spring(response: 0.25, dampingFraction: 0.85) }
     static func spring(reduced: Bool) -> Animation { reduced ? .easeOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.78) }
@@ -27,6 +26,8 @@ enum SessionColor {
 struct Meter: View {
     let window: LimitWindow
     var forecast: Forecast = .unknown
+    /// Past its reset with a check on the way: the 0% isn't known yet.
+    var checking = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -40,7 +41,8 @@ struct Meter: View {
                 .foregroundStyle(Tone.text(pct))
                 .frame(width: 38, alignment: .trailing)
             Group {
-                if full, let r = window.resetsAt { Text("back \(Fmt.clock(r))").foregroundStyle(Tone.riskText) }
+                if let r = window.resetsAt, r <= Date() { Text(checking ? "checking…" : "reset \(Fmt.clock(r))").foregroundStyle(.secondary) }
+                else if full, let r = window.resetsAt { Text("back \(Fmt.clock(r))").foregroundStyle(Tone.riskText) }
                 else if let out { Text("full ~\(Fmt.clock(out))").foregroundStyle(Tone.warnText) }
                 else { Text(window.resetsAt.map { Calendar.current.isDateInToday($0) ? "resets \(Fmt.clock($0))" : "resets \($0.formatted(.dateTime.weekday(.abbreviated)))" } ?? "").foregroundStyle(.secondary) }
             }
@@ -64,6 +66,7 @@ struct Meter: View {
 
     private func spoken(_ pct: Double, full: Bool, elapsed: Double?) -> String {
         var s = "\(window.label) limit \(Int(pct.rounded())) percent"
+        if let r = window.resetsAt, r <= Date() { return s + (checking ? ", reset, checking" : ", reset") }
         if full { s += ", reached, back at \(window.resetsAt.map(Fmt.clock) ?? "reset")" }
         if let elapsed { s += ", " + Self.pace(pct, elapsed) }
         return s

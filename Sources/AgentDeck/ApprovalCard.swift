@@ -78,7 +78,7 @@ struct ApprovalCard: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            .help(risk.map { "This one \($0), so shortcuts won't allow it. Click Allow once if you're sure." } ?? request.cwd)
+            .help(risk.map { "This one \($0). Shortcuts can't allow it; click Allow once if you're sure." } ?? request.cwd)
             if let away = model.away[request.sessionId], let short = away.short {
                 Text(short).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     .help(away.line ?? short)
@@ -138,7 +138,7 @@ struct ApprovalCard: View {
     private var whatItDoes: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("What will this do?").font(.subheadline.weight(.semibold))
-            Text(effect ?? "Nothing to count here. Read the command before allowing it.")
+            Text(effect ?? "Can't tell what this changes. Read it first.")
                 .fixedSize(horizontal: false, vertical: true).foregroundStyle(effect == nil ? .secondary : .primary)
         }
         .font(.subheadline)

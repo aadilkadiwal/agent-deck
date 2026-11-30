@@ -68,7 +68,8 @@ public struct UsageLog: Sendable {
     public func record(_ snapshot: UsageSnapshot, existing: [UsageSample]) -> [UsageSample] {
         let now = Date()
         let added = snapshot.windows
-            .map { UsageSample(at: snapshot.updatedAt, key: $0.key, percent: $0.usedPercent, resetsAt: $0.resetsAt) }
+            // A reading can be dated before the last one (it's as old as the reply it came from); samples stay in order.
+            .map { UsageSample(at: max(snapshot.updatedAt, existing.last?.at ?? .distantPast), key: $0.key, percent: $0.usedPercent, resetsAt: $0.resetsAt) }
             .filter { s in existing.last(where: { $0.key == s.key }).map { $0.percent != s.percent || !Forecast.sameWindow($0.resetsAt, s.resetsAt) } ?? true }
         guard !added.isEmpty else { return existing }
         let fresh = (existing + added).filter { $0.at >= now.addingTimeInterval(-Self.keep) }
