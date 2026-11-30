@@ -1,8 +1,8 @@
 #!/bin/bash
-# Agent Deck installer.
+# Heydot installer.
 #
 # One command:
-#   curl -fsSL https://raw.githubusercontent.com/aadilkadiwal/agent-deck/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/aadilkadiwal/heydot/main/install.sh | bash
 # or from a checkout:
 #   ./install.sh
 #
@@ -12,8 +12,8 @@
 # Running it again updates everything in place.
 set -euo pipefail
 
-REPO_URL="${AGENT_DECK_REPO:-https://github.com/aadilkadiwal/agent-deck.git}"
-DATA_DIR="$HOME/.claude/agent-deck"
+REPO_URL="${HEYDOT_REPO:-https://github.com/aadilkadiwal/heydot.git}"
+DATA_DIR="$HOME/.claude/heydot"
 SETTINGS="$HOME/.claude/settings.json"
 TAP="$DATA_DIR/statusline-tap.sh"
 
@@ -24,7 +24,7 @@ warn() { echo "    ${yellow}!${reset} $*"; }
 die()  { echo "    ${red}✗${reset} $*" >&2; exit 1; }
 
 step "Checking requirements"
-[ "$(uname)" = "Darwin" ] || die "Agent Deck is a macOS app."
+[ "$(uname)" = "Darwin" ] || die "Heydot is a macOS app."
 major=$(sw_vers -productVersion | cut -d. -f1)
 [ "$major" -ge 14 ] || die "Needs macOS 14 (Sonoma) or later. You have $(sw_vers -productVersion)."
 ok "macOS $(sw_vers -productVersion)"
@@ -35,9 +35,9 @@ fi
 ok "Swift $(swift --version 2>/dev/null | grep -o 'Swift version [0-9.]*' | cut -d' ' -f3)"
 command -v python3 >/dev/null || die "Needs python3 (comes with the Command Line Tools)."
 if command -v claude >/dev/null || [ -x "$HOME/.local/bin/claude" ]; then ok "Claude Code found"
-else warn "Claude Code not found on PATH. Agent Deck will tell you if it can't find it."; fi
+else warn "Claude Code not found on PATH. Heydot will tell you if it can't find it."; fi
 
-# Use this checkout if we're inside one, otherwise clone or update a copy under ~/.claude/agent-deck/src.
+# Use this checkout if we're inside one, otherwise clone or update a copy under ~/.claude/heydot/src.
 # Under `curl | bash` there's no script file, and the current folder may be some stale checkout.
 here=""
 [ -f "${BASH_SOURCE[0]:-}" ] && here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,10 +60,10 @@ ok "Built"
 step "Installing the app"
 DEST="/Applications"
 [ -w "$DEST" ] || { DEST="$HOME/Applications"; mkdir -p "$DEST"; }
-pkill -x AgentDeck 2>/dev/null && sleep 1 || true
-rm -rf "$DEST/Agent Deck.app"
+pkill -x Heydot 2>/dev/null && sleep 1 || true
+rm -rf "$DEST/Heydot.app"
 cp -R "$SRC/$APP_BUILT" "$DEST/"
-ok "$DEST/Agent Deck.app"
+ok "$DEST/Heydot.app"
 
 step "Connecting your status line (so usage limits reach the app)"
 mkdir -p "$DATA_DIR"
@@ -82,7 +82,7 @@ if os.path.exists(settings):
             raise ValueError("not a JSON object")
     except Exception as e:
         sys.exit(f"    ~/.claude/settings.json isn't valid JSON ({e}). Fix it and run the installer again. Nothing was changed.")
-    backup = settings + ".agent-deck-backup"
+    backup = settings + ".heydot-backup"
     if not os.path.exists(backup):
         shutil.copy2(settings, backup)
 line = data.get("statusLine")
@@ -97,7 +97,7 @@ if current != tap:
         json.dump(data, f, indent=2)
         f.write("\n")
     os.replace(settings + ".tmp", settings)
-    print("    \033[32m✓\033[0m status line now goes through Agent Deck" + (" (your own status line still shows)" if current else ""))
+    print("    \033[32m✓\033[0m status line now goes through Heydot" + (" (your own status line still shows)" if current else ""))
 else:
     print("    \033[32m✓\033[0m already connected")
 PY
@@ -105,8 +105,8 @@ PY
 step "Connecting Claude Code (prompts and activity)"
 python3 "$SRC/scripts/hook.py" install
 
-step "Opening Agent Deck"
-open "$DEST/Agent Deck.app"
+step "Opening Heydot"
+open "$DEST/Heydot.app"
 ok "Look for the ring in your menu bar"
 echo
 echo "${bold}Done.${reset} Usage numbers appear after your next Claude Code message."

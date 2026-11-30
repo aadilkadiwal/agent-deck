@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 /// Where new and resumed sessions open. Typing into a running session (phone, compact, rename,
-/// reply) still needs iTerm, since only iTerm lets Agent Deck find a tab by tty and type into it.
+/// reply) still needs iTerm, since only iTerm lets Heydot find a tab by tty and type into it.
 public enum TerminalApp: String, CaseIterable, Identifiable, Sendable {
     case iterm, terminal, ghostty
     public static let key = "terminalApp"

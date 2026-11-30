@@ -1,7 +1,7 @@
 import Foundation
 
-/// Every prompt answer and every wait, one JSON line each in ~/.claude/agent-deck/activity.jsonl, kept 30 days.
-/// Only Agent Deck's own records: rules Claude Code applies by itself never reach it.
+/// Every prompt answer and every wait, one JSON line each in ~/.claude/heydot/activity.jsonl, kept 30 days.
+/// Only Heydot's own records: rules Claude Code applies by itself never reach it.
 public struct LogEntry: Codable, Equatable, Identifiable, Sendable {
     public enum Kind: String, Codable, Sendable { case answer, wait }
     public enum Via: String, Codable, Sendable { case menu, details, notch, notification, terminal, rule }

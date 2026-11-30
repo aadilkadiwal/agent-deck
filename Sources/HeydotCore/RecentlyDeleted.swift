@@ -1,7 +1,7 @@
 import Foundation
 
 /// Deletes from the last day, so they can be put back after the Undo banner is gone.
-/// Kept in ~/.claude/agent-deck/deleted.json; an entry whose files have left the Trash is dropped.
+/// Kept in ~/.claude/heydot/deleted.json; an entry whose files have left the Trash is dropped.
 public struct DeletedItem: Codable, Identifiable, Equatable, Sendable {
     public var id = UUID()
     public let title: String

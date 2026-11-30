@@ -1,4 +1,4 @@
-import AgentDeckCore
+import HeydotCore
 import AppKit
 import SwiftUI
 
@@ -597,14 +597,14 @@ struct QueuedRow: View {
 }
 
 enum Feedback {
-    static let repo = "https://github.com/aadilkadiwal/agent-deck"
+    static let repo = "https://github.com/aadilkadiwal/heydot"
 
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
 
     /// A new GitHub issue with the version filled in. Nothing is sent until you submit it there.
     static func open(title: String = "Feedback: ", body: String? = nil, label: String = "feedback") {
         let os = ProcessInfo.processInfo.operatingSystemVersion
-        let text = body ?? "What happened, or what would you like?\n\n\n---\nAgent Deck \(version) · macOS \(os.majorVersion).\(os.minorVersion)"
+        let text = body ?? "What happened, or what would you like?\n\n\n---\nHeydot \(version) · macOS \(os.majorVersion).\(os.minorVersion)"
         var c = URLComponents(string: repo + "/issues/new")!
         c.queryItems = [.init(name: "title", value: title), .init(name: "labels", value: label), .init(name: "body", value: String(text.prefix(6000)))]
         if let url = c.url { NSWorkspace.shared.open(url) }

@@ -1,7 +1,7 @@
 import Foundation
-import AgentDeckCore
+import HeydotCore
 
-/// Checks the source checkout the installer built from (path saved in ~/.claude/agent-deck/source-path)
+/// Checks the source checkout the installer built from (path saved in ~/.claude/heydot/source-path)
 /// for new commits on its remote, and updates by pulling them and re-running the installer.
 @MainActor
 final class Updater: ObservableObject {
@@ -47,7 +47,7 @@ final class Updater: ObservableObject {
                 busy = false
                 return
             }
-            status = "Updating. Agent Deck restarts when it's done."
+            status = "Updating. Heydot restarts when it's done."
             do {
                 _ = try await Self.git(src, "pull", "--ff-only", "--quiet")
                 let p = Process()

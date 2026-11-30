@@ -1,9 +1,9 @@
 import Foundation
 
-/// Agent Deck reads files Claude Code never promised to keep the same. This checks each one it depends on,
+/// Heydot reads files Claude Code never promised to keep the same. This checks each one it depends on,
 /// so a Claude Code update that changes a file turns off one feature with a plain message instead of failing quietly.
 public enum Compatibility {
-    /// The newest Claude Code release this version of Agent Deck was checked against. Bump it after checking a new one.
+    /// The newest Claude Code release this version of Heydot was checked against. Bump it after checking a new one.
     public static let tested = "2.1.332"
 
     public struct Check: Identifiable, Equatable, Sendable {
@@ -30,7 +30,7 @@ public enum Compatibility {
         let pidFiles = ((try? fm.contentsOfDirectory(at: paths.sessionsDir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
         let parsed = pidFiles.filter { (try? Data(contentsOf: $0)).flatMap(LiveSessions.parsePidFile) != nil }
         out.append(Check(id: "sessions", title: "Running sessions",
-                         problem: !pidFiles.isEmpty && parsed.isEmpty ? "A Claude Code update hid running sessions. Updating Agent Deck usually fixes it." : nil))
+                         problem: !pidFiles.isEmpty && parsed.isEmpty ? "A Claude Code update hid running sessions. Updating Heydot usually fixes it." : nil))
 
         let status = try? Data(contentsOf: paths.statusFile)
         let usageProblem: String? = status.map { UsageSnapshot.parse($0, updatedAt: Date()) == nil && !$0.isEmpty

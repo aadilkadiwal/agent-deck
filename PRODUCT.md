@@ -10,7 +10,7 @@ The design language is Apple's (Impeccable has no separate macOS value). The app
 
 ## Users
 
-Developers who run several Claude Code sessions at once in iTerm on a Mac. They work in the terminal and glance at Agent Deck between tasks: to answer a prompt, see which session is working or waiting, check how close they are to a usage limit, or find and resume an old session.
+Developers who run several Claude Code sessions at once in iTerm on a Mac. They work in the terminal and glance at Heydot between tasks: to answer a prompt, see which session is working or waiting, check how close they are to a usage limit, or find and resume an old session.
 
 ## Product Purpose
 
@@ -18,7 +18,7 @@ One place on the Mac for every running agent session: answer permission prompts,
 
 ## Positioning
 
-Agent Deck controls sessions instead of only showing numbers. It answers Claude Code's prompts through Claude Code's own hooks, and types slash commands (`/remote-control`, `/compact`, `/clear`, `/rename`) into the exact iTerm tab of a session. It has no server and no login: it reads what Claude Code already writes.
+Heydot controls sessions instead of only showing numbers. It answers Claude Code's prompts through Claude Code's own hooks, and types slash commands (`/remote-control`, `/compact`, `/clear`, `/rename`) into the exact iTerm tab of a session. It has no server and no login: it reads what Claude Code already writes.
 
 ## Operating Context
 
@@ -30,7 +30,7 @@ Agent Deck controls sessions instead of only showing numbers. It answers Claude 
 ## Capabilities and Constraints
 
 - Data sources: `~/.claude/sessions/*.json`, `claude agents --json`, transcripts under `~/.claude/projects`, the status line JSON (via a tap script), Claude Code hook events.
-- Agent Deck's own files in `~/.claude/agent-deck`: the approvals log and the widget snapshot.
+- Heydot's own files in `~/.claude/heydot`: the approvals log and the widget snapshot.
 - No feature calls a model or spends money; everything is worked out on the Mac.
 - Typing into sessions works in iTerm and in tmux panes.
 - Typing into a session only happens when it's idle (or for immediate commands), never into a draft or a pending question.

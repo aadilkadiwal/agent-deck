@@ -217,7 +217,7 @@ public final class ApprovalServer: @unchecked Sendable {
     private let onRequest: @Sendable (ApprovalRequest) -> Void
     private let onGone: @Sendable (Int) -> Void
     private let onEvent: @Sendable (AgentEvent) -> Void
-    private let queue = DispatchQueue(label: "agent-deck.approvals")
+    private let queue = DispatchQueue(label: "heydot.approvals")
     private var listener: DispatchSourceRead?
     private var open: [Int: (fd: Int32, source: DispatchSourceRead)] = [:]
     /// Unique across launches, so a notification left from an earlier run can't answer a new prompt.

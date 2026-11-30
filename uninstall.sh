@@ -1,12 +1,12 @@
 #!/bin/bash
-# Removes Agent Deck, puts your original status line back and removes its prompt hooks.
+# Removes Heydot, puts your original status line back and removes its prompt hooks.
 set -euo pipefail
 
-DATA_DIR="$HOME/.claude/agent-deck"
+DATA_DIR="$HOME/.claude/heydot"
 SETTINGS="$HOME/.claude/settings.json"
 
-pkill -x AgentDeck 2>/dev/null || true
-rm -rf "/Applications/Agent Deck.app" "$HOME/Applications/Agent Deck.app"
+pkill -x Heydot 2>/dev/null || true
+rm -rf "/Applications/Heydot.app" "$HOME/Applications/Heydot.app"
 echo "✓ App removed"
 
 if [ -f "$SETTINGS" ]; then
@@ -41,12 +41,12 @@ if [ -f "$DATA_DIR/hook.py" ]; then
     exit 1
   fi
   echo "✓ Hooks removed from Claude Code"
-elif grep -qs 'agent-deck/hook.py' "$SETTINGS"; then
-  echo "✗ Agent Deck hooks are still in your settings, but $DATA_DIR/hook.py is missing. Run install.sh, then this again." >&2
+elif grep -qs 'heydot/hook.py' "$SETTINGS"; then
+  echo "✗ Heydot hooks are still in your settings, but $DATA_DIR/hook.py is missing. Run install.sh, then this again." >&2
   exit 1
 fi
 rm -rf "$DATA_DIR"
 # The local signing certificate from install (its own keychain; this also takes it off the search list).
-KC="$HOME/Library/Keychains/agent-deck-signing.keychain-db"
+KC="$HOME/Library/Keychains/heydot-signing.keychain-db"
 [ -f "$KC" ] && security delete-keychain "$KC" 2>/dev/null || true
-echo "✓ Agent Deck data removed (your Claude Code sessions are untouched)"
+echo "✓ Heydot data removed (your Claude Code sessions are untouched)"

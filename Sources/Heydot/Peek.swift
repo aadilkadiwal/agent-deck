@@ -1,4 +1,4 @@
-import AgentDeckCore
+import HeydotCore
 import AppKit
 import SwiftUI
 
@@ -250,7 +250,7 @@ private final class PeekPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Buttons work on the first click without making Agent Deck active, so typing stays in your app.
+/// Buttons work on the first click without making Heydot active, so typing stays in your app.
 private final class ClickHost<Content: View>: NSHostingView<Content> {
     var onResize: (() -> Void)?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Agent Deck</string>
-    <key>CFBundleDisplayName</key><string>Agent Deck</string>
-    <key>CFBundleIdentifier</key><string>com.aadilkadiwal.agent-deck</string>
-    <key>CFBundleExecutable</key><string>AgentDeck</string>
+    <key>CFBundleName</key><string>Heydot</string>
+    <key>CFBundleDisplayName</key><string>Heydot</string>
+    <key>CFBundleIdentifier</key><string>com.aadilkadiwal.heydot</string>
+    <key>CFBundleExecutable</key><string>Heydot</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
@@ -14,13 +14,13 @@
     <!-- Menu bar only: no Dock icon, no app menu. -->
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSFocusStatusUsageDescription</key><string>Agent Deck keeps alerts quiet while you're in a Focus.</string>
-    <!-- agentdeck://menu opens the dropdown; the desktop widget links to it. -->
+    <key>NSFocusStatusUsageDescription</key><string>Heydot keeps alerts quiet while you're in a Focus.</string>
+    <!-- heydot://menu opens the dropdown; the desktop widget links to it. -->
     <key>CFBundleURLTypes</key>
     <array><dict>
-        <key>CFBundleURLName</key><string>com.aadilkadiwal.agent-deck</string>
-        <key>CFBundleURLSchemes</key><array><string>agentdeck</string></array>
+        <key>CFBundleURLName</key><string>com.aadilkadiwal.heydot</string>
+        <key>CFBundleURLSchemes</key><array><string>heydot</string></array>
     </dict></array>
-    <key>NSAppleEventsUsageDescription</key><string>Agent Deck opens and resumes Claude Code sessions in iTerm.</string>
+    <key>NSAppleEventsUsageDescription</key><string>Heydot opens and resumes Claude Code sessions in iTerm.</string>
 </dict>
 </plist>

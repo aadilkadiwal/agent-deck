@@ -1,4 +1,4 @@
-import AgentDeckCore
+import HeydotCore
 import AppKit
 import SwiftUI
 
@@ -95,7 +95,7 @@ struct SettingsView: View {
         Section {
             ShortcutRecorder(model: model)
         } header: { Text("From any app") } footer: {
-            Note("The only Agent Deck shortcut that works outside it. It opens the menu on the oldest prompt. ⌘⏎ answers it and Esc closes it. If another app uses the same shortcut, both respond.")
+            Note("The only Heydot shortcut that works outside it. It opens the menu on the oldest prompt. ⌘⏎ answers it and Esc closes it. If another app uses the same shortcut, both respond.")
         }
         Section {
             LabeledContent("Move, then open or show in the terminal") { Keys("↑ ↓", "⏎") }
@@ -141,7 +141,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var general: some View {
         Section {
-            Toggle("Answer Claude's prompts from Agent Deck", isOn: Binding(get: { model.approvalsOn }, set: { model.setApprovals($0) }))
+            Toggle("Answer Claude's prompts from Heydot", isOn: Binding(get: { model.approvalsOn }, set: { model.setApprovals($0) }))
         } header: { Text("Prompts") } footer: {
             Note("Prompts, questions and plans show up in the menu and as alerts. The terminal still asks too, and whichever you answer first counts. Risky commands always need a click.")
         }
@@ -159,7 +159,7 @@ struct SettingsView: View {
                 Button("Add", action: addWord).disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         } header: { Text("Also treat as risky") } footer: {
-            Note("Any command containing one of these is marked risky: it always needs a click and can't be always allowed. Agent Deck already flags deletes, force pushes, secrets, publishing, deploys and uploads.")
+            Note("Any command containing one of these is marked risky: it always needs a click and can't be always allowed. Heydot already flags deletes, force pushes, secrets, publishing, deploys and uploads.")
         }
 
         if !model.allowedRules.isEmpty {
@@ -174,7 +174,7 @@ struct SettingsView: View {
                         Button("Remove") { model.removeRule(r) }
                     }
                 }
-            } header: { Text("Rules you allowed from Agent Deck") } footer: {
+            } header: { Text("Rules you allowed from Heydot") } footer: {
                 Note("Remove takes the rule out of Claude Code's settings and it asks again. Session-only rules end with their session.")
             }
         }
@@ -245,10 +245,10 @@ struct SettingsView: View {
                 .controlSize(.small)
                 .disabled(peekPlacement == PeekPlacement.banners.rawValue)
             }
-            .help(peekPlacement == PeekPlacement.banners.rawValue ? "Previews show Agent Deck's own alerts. macOS notifications look like any other app's." : "")
+            .help(peekPlacement == PeekPlacement.banners.rawValue ? "Previews show Heydot's own alerts. macOS notifications look like any other app's." : "")
         } header: { Text("Alerts") } footer: {
             Note(peekPlacement == PeekPlacement.banners.rawValue
-                 ? "macOS shows them like any other notification, and Focus and Notification settings apply. Preview needs Agent Deck's own alerts."
+                 ? "macOS shows them like any other notification, and Focus and Notification settings apply. Preview needs Heydot's own alerts."
                  : "Without a notch they drop from Dot in the menu bar. They never show in screen sharing. In a Focus only prompts get through, quietly. When you're away, they arrive as macOS notifications.")
         }
         Section {
@@ -318,11 +318,11 @@ struct SettingsView: View {
                 }
             }
         } header: { Text("Health") } footer: {
-            Note("Repair puts Agent Deck's hooks back and leaves yours alone. If the status line is missing, run install.sh again.")
+            Note("Repair puts Heydot's hooks back and leaves yours alone. If the status line is missing, run install.sh again.")
         }
 
         Section {
-            testRow("A prompt reaches Agent Deck", model.setupTest?.reached)
+            testRow("A prompt reaches Heydot", model.setupTest?.reached)
             testRow("Your answer reaches Claude Code", model.setupTest?.answered)
             LabeledContent("Control iTerm (Automation)") {
                 switch model.itermAllowed {
@@ -357,7 +357,7 @@ struct SettingsView: View {
         Section {
             LabeledContent("Claude Code") {
                 if let v = model.claudeVersion {
-                    Text(Compatibility.isNewer(v) ? "\(v) · newer than this Agent Deck was checked with" : "\(v) · checked").foregroundStyle(Compatibility.isNewer(v) ? Tone.warnText : .secondary)
+                    Text(Compatibility.isNewer(v) ? "\(v) · newer than this Heydot was checked with" : "\(v) · checked").foregroundStyle(Compatibility.isNewer(v) ? Tone.warnText : .secondary)
                 } else { Text(model.cli == nil ? "not found" : "…").foregroundStyle(.secondary) }
             }
             ForEach(model.compat) { c in
@@ -370,8 +370,8 @@ struct SettingsView: View {
             LabeledContent("Usage numbers", value: model.usageSourceText)
         } header: { Text("Claude Code") } footer: {
             Note(model.compat.contains { !$0.ok }
-                 ? "A Claude Code update changed a file Agent Deck reads. That part is paused and the rest keeps working. Updating Agent Deck usually fixes it."
-                 : "Agent Deck reads files Claude Code writes. If an update changes one, only that part pauses and this page says which.")
+                 ? "A Claude Code update changed a file Heydot reads. That part is paused and the rest keeps working. Updating Heydot usually fixes it."
+                 : "Heydot reads files Claude Code writes. If an update changes one, only that part pauses and this page says which.")
         }
 
         Section {
@@ -423,14 +423,14 @@ struct SettingsView: View {
                      : "\(String(format: "%.1f", cpu / (up / 3600))) s of CPU an hour, over \(Fmt.duration(up))")
                     .monospacedDigit().foregroundStyle(.secondary)
             }
-            .help("CPU time Agent Deck has used since it opened. It checks less often with nothing running, on battery and with the screen off.")
+            .help("CPU time Heydot has used since it opened. It checks less often with nothing running, on battery and with the screen off.")
             HStack {
                 Button("Send feedback…") { Feedback.open() }
                 Button("Source code") { NSWorkspace.shared.open(URL(string: Feedback.repo)!) }
                 Spacer()
             }
-        } header: { Text("Agent Deck") } footer: {
-            Note("Agent Deck is an independent, open-source app for Claude Code. It isn't made or endorsed by Anthropic. MIT licence.")
+        } header: { Text("Heydot") } footer: {
+            Note("Heydot is an independent, open-source app for Claude Code. It isn't made or endorsed by Anthropic. MIT licence.")
         }
 
         Section {
@@ -438,7 +438,7 @@ struct SettingsView: View {
             LabeledContent("Anthropic's usage numbers", value: "at most every 10 minutes, when this Mac hasn't had a reply in 5 minutes or a limit just reset")
             LabeledContent("Updates", value: "git fetch, when you check")
         } header: { Text("What leaves your Mac") } footer: {
-            Note("Nothing else. No account, no analytics, no server of ours. Everything else Agent Deck shows is read from files Claude Code already writes on this Mac.")
+            Note("Nothing else. No account, no analytics, no server of ours. Everything else Heydot shows is read from files Claude Code already writes on this Mac.")
         }
     }
 }
@@ -556,7 +556,7 @@ private struct ShortcutRecorder: View {
         if let problem {
             Label(problem, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(Tone.warnText)
         } else if current != nil && model.menuHotkeyFailed {
-            Label("macOS wouldn't let Agent Deck use \(current?.title ?? "it"). Pick another one.", systemImage: "exclamationmark.triangle.fill")
+            Label("macOS wouldn't let Heydot use \(current?.title ?? "it"). Pick another one.", systemImage: "exclamationmark.triangle.fill")
                 .font(.callout).foregroundStyle(Tone.warnText)
         }
     }

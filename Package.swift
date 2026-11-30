@@ -2,13 +2,13 @@
 import PackageDescription
 
 let package = Package(
-    name: "AgentDeck",
+    name: "Heydot",
     platforms: [.macOS(.v14)],
     targets: [
         // Everything that reads agents' files or builds `claude` commands. No UI.
-        .target(name: "AgentDeckCore"),
-        .executableTarget(name: "AgentDeck", dependencies: ["AgentDeckCore"]),
+        .target(name: "HeydotCore"),
+        .executableTarget(name: "Heydot", dependencies: ["HeydotCore"]),
         // The desktop widget. scripts/build-app.sh wraps it as an app extension inside the app.
-        .executableTarget(name: "AgentDeckWidget", dependencies: ["AgentDeckCore"], path: "Widget"),
+        .executableTarget(name: "HeydotWidget", dependencies: ["HeydotCore"], path: "Widget"),
     ]
 )

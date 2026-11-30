@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Agent Deck's bridge to Claude Code.
+"""Heydot's bridge to Claude Code.
 
-    hook.py permission                   PermissionRequest: answer from Agent Deck
+    hook.py permission                   PermissionRequest: answer from Heydot
     hook.py question                     PreToolUse for AskUserQuestion|ExitPlanMode
     hook.py event <Event>                activity for the session list (fire and forget)
     hook.py install | uninstall | check  manage these hooks in ~/.claude/settings.json
 
-Claude Code keeps its own prompt on screen while a hook waits, so if Agent Deck isn't running or
+Claude Code keeps its own prompt on screen while a hook waits, so if Heydot isn't running or
 there's no answer, this prints nothing and the prompt in the terminal works as usual.
 Python 3.9 standard library only (what ships with macOS).
 """
@@ -17,7 +17,7 @@ import socket
 import sys
 
 HOME = os.path.expanduser("~")
-DATA = os.path.join(HOME, ".claude", "agent-deck")
+DATA = os.path.join(HOME, ".claude", "heydot")
 SOCKET = os.path.join(DATA, "approvals.sock")
 HOOK = os.path.join(DATA, "hook.py")
 # Must stay under the hook timeouts written below (600 and 70).
@@ -35,7 +35,7 @@ def send(message, wait=0):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(wait or 1)
             s.connect(SOCKET)
-            # One line. While waiting our side stays open: Agent Deck takes end-of-file to mean we've gone away.
+            # One line. While waiting our side stays open: Heydot takes end-of-file to mean we've gone away.
             s.sendall(json.dumps(message).encode() + b"\n")
             if not wait:
                 return None
@@ -81,7 +81,7 @@ def permission(payload):
     elif reply.get("decision") == "deny":
         message = reply.get("message")
         if not isinstance(message, str) or not message.strip():
-            message = "Denied from Agent Deck"
+            message = "Denied from Heydot"
         out("PermissionRequest", {"decision": {"behavior": "deny", "message": message}})
 
 
@@ -123,8 +123,8 @@ def load(path):
 
 def save(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    if os.path.exists(path) and not os.path.exists(path + ".agent-deck-backup"):
-        shutil.copy2(path, path + ".agent-deck-backup")
+    if os.path.exists(path) and not os.path.exists(path + ".heydot-backup"):
+        shutil.copy2(path, path + ".heydot-backup")
     with open(path + ".tmp", "w") as f:
         json.dump(data, f, indent=2)
         f.write("\n")
@@ -133,7 +133,7 @@ def save(path, data):
 
 def ours(handler):
     # By the script's path, so every older form of our command is found and replaced too.
-    return isinstance(handler, dict) and "agent-deck/hook.py" in str(handler.get("command", ""))
+    return isinstance(handler, dict) and "heydot/hook.py" in str(handler.get("command", ""))
 
 
 def without_ours(hooks):

@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// The one key that works outside Agent Deck: opening the menu. Off until the user records one.
+/// The one key that works outside Heydot: opening the menu. Off until the user records one.
 @MainActor
 final class Hotkeys {
     var onMenu: (() -> Void)?

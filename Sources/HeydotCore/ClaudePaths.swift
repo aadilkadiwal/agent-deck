@@ -14,7 +14,7 @@ public struct ClaudePaths: Sendable {
     public var todosDir: URL { claudeDir.appendingPathComponent("todos") }
     public var tasksDir: URL { claudeDir.appendingPathComponent("tasks") }
     public var settingsFile: URL { claudeDir.appendingPathComponent("settings.json") }
-    public var appDir: URL { claudeDir.appendingPathComponent("agent-deck") }
+    public var appDir: URL { claudeDir.appendingPathComponent("heydot") }
     public var statusFile: URL { appDir.appendingPathComponent("status.json") }
     public var contextDir: URL { appDir.appendingPathComponent("context") }
     public var approvalSocket: URL { appDir.appendingPathComponent("approvals.sock") }

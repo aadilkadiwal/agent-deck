@@ -1,4 +1,4 @@
-import AgentDeckCore
+import HeydotCore
 import SwiftUI
 
 struct ApprovalCard: View {

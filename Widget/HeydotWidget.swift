@@ -1,4 +1,4 @@
-import AgentDeckCore
+import HeydotCore
 import SwiftUI
 import WidgetKit
 
@@ -14,7 +14,7 @@ struct Provider: TimelineProvider {
     /// The real home folder: inside the sandbox, NSHomeDirectory() is the widget's own container.
     static var file: URL {
         let home = getpwuid(getuid()).flatMap { $0.pointee.pw_dir.map { String(cString: $0) } } ?? NSHomeDirectory()
-        return URL(fileURLWithPath: home).appendingPathComponent(".claude/agent-deck/\(WidgetSnapshot.fileName)")
+        return URL(fileURLWithPath: home).appendingPathComponent(".claude/heydot/\(WidgetSnapshot.fileName)")
     }
 
     static let sample = WidgetSnapshot(fiveHour: 62, weekly: 18, resetsAt: Date().addingTimeInterval(5400), sessions: [
@@ -73,7 +73,7 @@ struct StateDot: View {
     }
 }
 
-struct DeckWidgetView: View {
+struct SessionsWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: Entry
 
@@ -83,13 +83,13 @@ struct DeckWidgetView: View {
                 if family == .systemSmall { small(s) } else { medium(s) }
             } else {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Agent Deck").font(.headline)
-                    Text("Open Agent Deck to fill this in.").font(.caption).foregroundStyle(.secondary)
+                    Text("Heydot").font(.headline)
+                    Text("Open Heydot to fill this in.").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
         .containerBackground(.fill.tertiary, for: .widget)
-        .widgetURL(URL(string: "agentdeck://menu"))
+        .widgetURL(URL(string: "heydot://menu"))
     }
 
     private func small(_ s: WidgetSnapshot) -> some View {
@@ -132,16 +132,16 @@ struct DeckWidgetView: View {
     }
 }
 
-struct DeckWidget: Widget {
+struct SessionsWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "AgentDeck", provider: Provider()) { DeckWidgetView(entry: $0) }
-            .configurationDisplayName("Agent Deck")
+        StaticConfiguration(kind: "Heydot", provider: Provider()) { SessionsWidgetView(entry: $0) }
+            .configurationDisplayName("Heydot")
             .description("Your Claude usage limits and what each session is doing.")
             .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
 
 @main
-struct DeckWidgets: WidgetBundle {
-    var body: some Widget { DeckWidget() }
+struct SessionsWidgets: WidgetBundle {
+    var body: some Widget { SessionsWidget() }
 }

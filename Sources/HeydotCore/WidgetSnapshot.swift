@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the desktop widget shows, written by the app to ~/.claude/agent-deck/widget.json. The widget is sandboxed
+/// What the desktop widget shows, written by the app to ~/.claude/heydot/widget.json. The widget is sandboxed
 /// and reads only this file, so it never has to understand Claude Code's own files.
 public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public struct Session: Codable, Equatable, Sendable {

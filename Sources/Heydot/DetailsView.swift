@@ -2,7 +2,7 @@ import AppKit
 import Charts
 import UniformTypeIdentifiers
 import CoreImage
-import AgentDeckCore
+import HeydotCore
 import SwiftUI
 
 enum DetailsTab: String {
@@ -1261,7 +1261,7 @@ struct ApprovalsTab: View {
                                            description: Text(model.log.isEmpty ? "Every prompt you answer, here or in the terminal, is listed for 30 days. It stays on this Mac." : "Try another filter."))
                 }
             }
-            Text("Kept for 30 days on this Mac. Rules Claude Code applies by itself never reach Agent Deck and aren't listed.")
+            Text("Kept for 30 days on this Mac. Rules Claude Code applies by itself never reach Heydot and aren't listed.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
         .padding(12)
@@ -1281,7 +1281,7 @@ struct ApprovalsTab: View {
 
     private func export() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "agent-deck-approvals.csv"
+        panel.nameFieldStringValue = "heydot-approvals.csv"
         panel.allowedContentTypes = [.commaSeparatedText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { try ActivityLog.csv(model.log).write(to: url, atomically: true, encoding: .utf8) }

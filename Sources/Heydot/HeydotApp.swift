@@ -1,9 +1,9 @@
 import AppKit
-import AgentDeckCore
+import HeydotCore
 import SwiftUI
 
 @main
-struct AgentDeckApp: App {
+struct HeydotApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model: AppModel
 
@@ -17,9 +17,9 @@ struct AgentDeckApp: App {
     var body: some Scene {
         // Never inserted (StatusMenu owns the status item); as the first scene it keeps SwiftUI
         // from opening the details window at launch.
-        MenuBarExtra("Agent Deck", isInserted: .constant(false)) { EmptyView() }
+        MenuBarExtra("Heydot", isInserted: .constant(false)) { EmptyView() }
 
-        Window("Agent Deck", id: "details") {
+        Window("Heydot", id: "details") {
             DetailsView(model: model)
         }
         .defaultSize(width: 1180, height: 700)
@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if urls.contains(where: { $0.scheme == "agentdeck" }) { MainActor.assumeIsolated { StatusMenu.open() } }
+        if urls.contains(where: { $0.scheme == "heydot" }) { MainActor.assumeIsolated { StatusMenu.open() } }
     }
 }
 
@@ -157,7 +157,7 @@ enum StatusMenu {
         place()
         button.highlight(true)
         panel.alphaValue = 0
-        // A non-activating panel takes the keyboard without making Agent Deck the active app, so the
+        // A non-activating panel takes the keyboard without making Heydot the active app, so the
         // terminal stays frontmost and gets its focus straight back when the dropdown closes, like a menu.
         panel.makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = 1 }
@@ -259,7 +259,7 @@ private final class StatusTarget: NSObject {
         menu.addItem(item("Settings…") { [weak self] in self?.model?.showSettings?() })
         menu.addItem(item("Send feedback…") { Feedback.open() })
         menu.addItem(.separator())
-        menu.addItem(item("Quit Agent Deck") { NSApp.terminate(nil) })
+        menu.addItem(item("Quit Heydot") { NSApp.terminate(nil) })
         self.menu = menu
         StatusMenu.popUp(menu)
     }

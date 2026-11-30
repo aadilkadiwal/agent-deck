@@ -1,5 +1,5 @@
 import Foundation
-import AgentDeckCore
+import HeydotCore
 import Intents
 import UserNotifications
 
@@ -280,7 +280,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if Self.snoozedUntil != nil { return }
         var alert = alert
         // A Focus filter can limit alerts to some projects; the others stay in the menu.
-        if focused, let sessionId, !AgentDeckFocusFilter.allows(cwd: model?.live.first(where: { $0.sessionId == sessionId })?.cwd
+        if focused, let sessionId, !HeydotFocusFilter.allows(cwd: model?.live.first(where: { $0.sessionId == sessionId })?.cwd
                                                                      ?? model?.approvals.first(where: { $0.sessionId == sessionId })?.cwd) { return }
         // In a Focus a stuck session still gets through, without a sound; the rest waits for the Focus to end.
         if focused {
@@ -298,7 +298,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.body = body
         content.sound = alert.quiet ? nil : UNNotificationSound(named: UNNotificationSoundName("\(alert.kind.sound).wav"))
         if alert.kind.isLimit, let png = Dot.png(mood: alert.kind, percent: alert.percent) {
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("agent-deck-\(UUID().uuidString).png")
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("heydot-\(UUID().uuidString).png")
             if (try? png.write(to: url)) != nil, let a = try? UNNotificationAttachment(identifier: "dot", url: url) { content.attachments = [a] }
         }
         var userInfo = info

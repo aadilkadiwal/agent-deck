@@ -1,6 +1,6 @@
 ---
-name: Agent Deck
-description: A calm macOS menu bar deck for answering and steering coding-agent sessions.
+name: Heydot
+description: A calm macOS menu bar companion for answering and steering coding-agent sessions.
 colors:
   accent: "#007AFF"
   waiting: "#CC6200"
@@ -72,11 +72,11 @@ components:
     padding: "8px"
 ---
 
-# Design System: Agent Deck
+# Design System: Heydot
 
 ## Overview
 
-A tool you glance at, not a place you stay. Agent Deck looks like macOS itself: system fonts, system colors, standard controls and SF Symbols. Its character comes from one strict color language (orange = needs you, blue = working, bluish green = done, red = risky) and from restraint: rows are quiet until you point at them, and the loudest thing on screen is always whatever is waiting for you.
+A tool you glance at, not a place you stay. Heydot looks like macOS itself: system fonts, system colors, standard controls and SF Symbols. Its character comes from one strict color language (orange = needs you, blue = working, bluish green = done, red = risky) and from restraint: rows are quiet until you point at them, and the loudest thing on screen is always whatever is waiting for you.
 
 Colors in the frontmatter are the light-mode values. Status and brand colors live in `Tone` (Meters.swift), each with a light and a dark value; the code is the source of truth.
 
@@ -208,7 +208,7 @@ Small: two usage bars and "n need you". Medium: bars on the left, up to four ses
 - **Do** say why an action is unavailable (tooltip, dimmed ⌘K entry) instead of hiding it.
 - **Do** use plain words: "Background", "Old entry", "Weekly 18%".
 - **Don't** use orange, blue, green or red for decoration, or violet for anything but the brand.
-- **Don't** add a key that works outside Agent Deck by default. The only global shortcut is the open-menu key the user records.
+- **Don't** add a key that works outside Heydot by default. The only global shortcut is the open-menu key the user records.
 - **Don't** add text below 11 pt or fixed font sizes for text.
 - **Don't** animate the same event in more than one place at once (a waiting prompt gets the card's arrival and the menu bar dot, nothing more).
 - **Don't** draw every frame. Dot holds a still face and moves only to blink or react; looping pulses are Core Animation layer animations. Nothing animates in a window nobody can see, on battery or in Low Power Mode.

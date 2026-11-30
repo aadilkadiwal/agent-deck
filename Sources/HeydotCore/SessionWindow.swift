@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// The iTerm tab or tmux pane a running session lives in, found by its tty. Lets Agent Deck type a command
+/// The iTerm tab or tmux pane a running session lives in, found by its tty. Lets Heydot type a command
 /// into that exact session, the same as if you typed it, and read what's on screen.
 public struct SessionWindow: Sendable {
     public static let itermBundleId = "com.googlecode.iterm2"
@@ -19,7 +19,7 @@ public struct SessionWindow: Sendable {
                 return "This session isn't in iTerm or tmux. Type the command in its terminal yourself."
             case .notFound: return "Couldn't find this session's window."
             case .notAllowed:
-                return "Agent Deck isn't allowed to control iTerm. Turn it on in System Settings → Privacy & Security → Automation."
+                return "Heydot isn't allowed to control iTerm. Turn it on in System Settings → Privacy & Security → Automation."
             case .script(let msg): return msg
             }
         }
@@ -119,7 +119,7 @@ public struct SessionWindow: Sendable {
         if let error {
             if (error[NSAppleScript.errorNumber] as? Int) == -1743 { throw Failure.notAllowed }
             if (error[NSAppleScript.errorNumber] as? Int) == -1712 {
-                throw Failure.script("iTerm didn't answer. If macOS is asking whether Agent Deck may control iTerm, click Allow, then try again.")
+                throw Failure.script("iTerm didn't answer. If macOS is asking whether Heydot may control iTerm, click Allow, then try again.")
             }
             throw Failure.script(error[NSAppleScript.errorMessage] as? String ?? "AppleScript failed")
         }
@@ -158,7 +158,7 @@ public enum Tmux {
     }
 }
 
-/// Whether macOS lets Agent Deck control an app with Apple Events (Privacy & Security → Automation), without asking.
+/// Whether macOS lets Heydot control an app with Apple Events (Privacy & Security → Automation), without asking.
 public enum Automation {
     /// nil when the app isn't running or macOS hasn't asked yet.
     public static func allowed(_ bundleId: String) -> Bool? {

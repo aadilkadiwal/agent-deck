@@ -266,7 +266,7 @@ public struct ClaudeCLI: Sendable {
         if app == SessionWindow.itermBundleId { return nil }
         if let tty = SessionWindow.tty(of: pid), Tmux.pane(tty: tty) != nil { return nil }
         let name = app.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)?.deletingPathExtension().lastPathComponent } ?? "another app"
-        return "This one is in \(name). Agent Deck can type only into iTerm tabs and tmux panes."
+        return "This one is in \(name). Heydot can type only into iTerm tabs and tmux panes."
     }
 
     /// Types a command and presses Return, without ever mixing it into text you were typing: type it,
@@ -333,7 +333,7 @@ public struct ClaudeCLI: Sendable {
             let msg = error[NSAppleScript.errorMessage] as? String ?? "unknown error"
             let denied = (error[NSAppleScript.errorNumber] as? Int) == -1743
             throw Failure.failed(denied
-                ? "Agent Deck isn't allowed to control \(app.title). Turn it on in System Settings → Privacy & Security → Automation."
+                ? "Heydot isn't allowed to control \(app.title). Turn it on in System Settings → Privacy & Security → Automation."
                 : "Couldn't open \(app.title): \(msg)")
         }
     }

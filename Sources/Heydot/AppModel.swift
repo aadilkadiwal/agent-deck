@@ -1,7 +1,7 @@
 import AppKit
 import IOKit.pwr_mgt
 import ServiceManagement
-import AgentDeckCore
+import HeydotCore
 import SwiftUI
 import UserNotifications
 import WidgetKit
@@ -197,8 +197,8 @@ final class AppModel {
     private var ticks = 0
     private var testProcess: Task<Void, Never>?
     @ObservationIgnored private(set) var recentErrors: [String] = []
-    static let testSessionId = "agent-deck-setup-test"
-    static let answeredHereKey = "answeredFromAgentDeck"
+    static let testSessionId = "heydot-setup-test"
+    static let answeredHereKey = "answeredFromHeydot"
     static let keepAwakeKey = "keepAwake", statusKey = "checkServiceStatus"
     static let keepAwakeTitle = "Keep the Mac awake while Claude works"
     static let remindAfter: TimeInterval = 300
@@ -214,7 +214,7 @@ final class AppModel {
         samples = usageLog.load()
         Task { await checkNotifications() }
         if cli == nil {
-            banner = Banner(text: "Can't find Claude Code. Install it, then open Agent Deck again.", isError: true, blocking: true)
+            banner = Banner(text: "Can't find Claude Code. Install it, then open Heydot again.", isError: true, blocking: true)
         }
         // Open at login is on by default; after the first launch it's the user's choice in Settings.
         if !UserDefaults.standard.bool(forKey: "didSetLoginDefault") {
@@ -972,14 +972,14 @@ final class AppModel {
         setupTest = SetupTest()
         let hook = paths.appDir.appendingPathComponent("hook.py").path
         let payload: [String: Any] = ["session_id": Self.testSessionId, "cwd": Fmt.home, "tool_name": "Bash",
-                                      "tool_input": ["command": "echo \"hello from the hook\"", "description": "A test prompt from Agent Deck. Nothing runs."]]
+                                      "tool_input": ["command": "echo \"hello from the hook\"", "description": "A test prompt from Heydot. Nothing runs."]]
         let input = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
         testProcess = Task {
             let r = try? await Subprocess.run(URL(fileURLWithPath: "/usr/bin/python3"), [hook, "permission"], input: input, timeout: 120)
             guard !Task.isCancelled else { return }
             let out = r.map { String(decoding: $0.output, as: UTF8.self) } ?? ""
             if setupTest?.reached != .passed {
-                setupTest?.reached = .failed(FileManager.default.fileExists(atPath: hook) ? "The hook ran but nothing reached Agent Deck." : "The hook isn't installed. Click Repair setup.")
+                setupTest?.reached = .failed(FileManager.default.fileExists(atPath: hook) ? "The hook ran but nothing reached Heydot." : "The hook isn't installed. Click Repair setup.")
             }
             setupTest?.answered = out.contains("\"behavior\"") ? .passed : .failed("No answer came back. Answer the test card within two minutes.")
             for a in approvals where a.sessionId == Self.testSessionId { removeApproval(a.id) }
@@ -1007,7 +1007,7 @@ final class AppModel {
         let source: String = usage == nil ? "none" : usageIsAccount ? "from Anthropic" : "from this Mac"
         let errors: String = recentErrors.isEmpty ? " none" : "\n" + recentErrors.map { "  " + scrub($0) }.joined(separator: "\n")
         var lines: [String] = []
-        lines.append("Agent Deck \(v) · macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion) · Claude Code \(claudeVersion ?? "unknown")")
+        lines.append("Heydot \(v) · macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion) · Claude Code \(claudeVersion ?? "unknown")")
         lines.append("Terminal: \(TerminalApp.current.title)\(Tmux.installed ? " · tmux installed" : "") · iTerm automation \(iterm)")
         lines.append("Hooks: \(hooks) · status line \(line) · notifications \(notificationsOff ? "off" : "on")")
         lines.append("Checks: \(checks)")
@@ -1347,13 +1347,13 @@ final class AppModel {
     }
 
     func sessionName(_ sessionId: String, cwd: String) -> String {
-        if sessionId == Self.testSessionId { return "Agent Deck" }
+        if sessionId == Self.testSessionId { return "Heydot" }
         return live.first { $0.sessionId == sessionId }.map(displayName) ?? Fmt.folderTitle(cwd)
     }
 
     // MARK: Health
 
-    /// The copy inside the app, so hooks can be repaired even if ~/.claude/agent-deck is gone.
+    /// The copy inside the app, so hooks can be repaired even if ~/.claude/heydot is gone.
     private var hookScript: String {
         Bundle.main.path(forResource: "hook", ofType: "py") ?? paths.appDir.appendingPathComponent("hook.py").path
     }

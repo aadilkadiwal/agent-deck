@@ -1,4 +1,4 @@
-import AgentDeckCore
+import HeydotCore
 import AppIntents
 import Foundation
 
@@ -18,7 +18,7 @@ enum Intents {
         case notRunning, noSuchSession(String), noFolder(String)
         var localizedStringResource: LocalizedStringResource {
             switch self {
-            case .notRunning: "Agent Deck isn't running."
+            case .notRunning: "Heydot isn't running."
             case .noSuchSession(let n): "No running session is called \(n)."
             case .noFolder(let f): "There's no folder at \(f)."
             }
@@ -99,7 +99,7 @@ struct OpenSessionIntent: AppIntent {
 }
 
 struct OpenMenuIntent: AppIntent {
-    static let title: LocalizedStringResource = "Open the Agent Deck menu"
+    static let title: LocalizedStringResource = "Open the Heydot menu"
     @MainActor func perform() async throws -> some IntentResult {
         _ = try Intents.app()
         StatusMenu.open()
@@ -124,8 +124,8 @@ struct ProjectQuery: EntityQuery {
 }
 
 /// In a Focus with this filter, alerts come only from the chosen projects; the rest stay in the menu.
-struct AgentDeckFocusFilter: SetFocusFilterIntent {
-    static let title: LocalizedStringResource = "Agent Deck alerts"
+struct HeydotFocusFilter: SetFocusFilterIntent {
+    static let title: LocalizedStringResource = "Heydot alerts"
     static let description = IntentDescription("Choose which projects can alert you in this Focus.")
     @Parameter(title: "Alert only for") var projects: [ProjectEntity]?
 

@@ -32,7 +32,7 @@ public enum ClaudeSettings {
 
     static func set(_ key: String, _ value: Any?, _ paths: ClaudePaths) throws {
         let fm = FileManager.default
-        let backup = paths.settingsFile.appendingPathExtension("agent-deck-backup")
+        let backup = paths.settingsFile.appendingPathExtension("heydot-backup")
         if !fm.fileExists(atPath: backup.path), let data = try? Data(contentsOf: paths.settingsFile) { try data.write(to: backup) }
         // Read as late as possible: Claude Code and other tools write this file too.
         var obj: [String: Any] = [:]
@@ -48,7 +48,7 @@ public enum ClaudeSettings {
     }
 }
 
-/// Lasting "Always allow" rules added from Agent Deck, so Settings can list them and take them back.
+/// Lasting "Always allow" rules added from Heydot, so Settings can list them and take them back.
 /// Session rules aren't kept: they end with their session.
 public struct AllowedRule: Codable, Equatable, Identifiable, Sendable {
     public let rule: String
