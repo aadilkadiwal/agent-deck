@@ -60,7 +60,7 @@ struct BarLabel: View {
         // Below 50% (or the warning level, if lower) the number says nothing Dot's rim doesn't.
         let low = (shown?.percent() ?? 0) < min(50, Notifier.warnAt) && out == nil && back == nil
         HStack(spacing: 4) {
-            Dot(mood: mood, percent: shown?.percent(), size: 18, extras: mood == .needs || mood == .risky, fps: 15, still: true)
+            Dot(mood: mood, percent: shown?.percent(), size: 18, extras: mood == .needs || mood == .risky, fps: 15)
             switch style {
             case .closest: if !low { Text(limit) }
             case .withSessions: Text(low ? "\(model.live.count)" : "\(limit) · \(model.live.count)")

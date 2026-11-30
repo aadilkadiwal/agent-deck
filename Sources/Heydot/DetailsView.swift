@@ -519,7 +519,7 @@ struct SessionsTab: View {
             if let pending = pendingDelete {
                 DeleteConfirm(model: model, sessions: pending) { pendingDelete = nil }
             } else if let s = compacting {
-                ConfirmRow(message: "Compact \(model.displayName(s))? Claude keeps a summary and lets go of the details. Nothing is deleted.",
+                ConfirmRow(message: "Compact \(model.displayName(s))? Claude keeps a short summary. Nothing is deleted.",
                            confirmTitle: "Compact", cancel: { compacting = nil }) { compacting = nil; model.compact(s) }
             } else if let s = stopping {
                 ConfirmRow(message: s.state == .blocked ? "\(model.displayName(s)) is waiting for your answer. Stop it anyway?"
@@ -821,7 +821,7 @@ struct UsageTab: View {
                     HStack(alignment: .center, spacing: 16) {
                         Dot(mood: model.mood(for: model.closestWindow), percent: model.shownPercent, size: 44, celebrate: false)
                         VStack(spacing: 8) {
-                            ForEach(u.windows) { w in Meter(window: w, forecast: model.forecast(w)).font(.callout) }
+                            ForEach(u.windows) { w in Meter(window: w, forecast: model.forecast(w), checking: model.canCheckUsage).font(.callout) }
                         }
                         .frame(maxWidth: 460)
                         Spacer(minLength: 0)
@@ -830,7 +830,7 @@ struct UsageTab: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Text("Shared account").font(.body.weight(.semibold))
-                            InfoButton(topic: "Shared account", text: "Everyone signed in to your Claude account shares these limits. Claude Code sends the numbers while it runs here. When nobody uses Claude on this Mac, Heydot asks Anthropic every ten minutes instead, so you still get warned. A rise with no reply from this Mac counts as another Mac's.")
+                            InfoButton(topic: "Shared account", text: "Everyone on your Claude account shares these limits, so use on your phone or another Mac counts too.")
                             Spacer()
                             Text(model.usageIsAccount ? "Read from Anthropic" : "From Claude Code on this Mac").foregroundStyle(.secondary)
                         }
@@ -844,7 +844,7 @@ struct UsageTab: View {
                         HStack {
                             Text(chartKey == "five_hour" ? "5-hour limit, last 24 hours" : "Weekly limit, last 7 days")
                                 .font(.body.weight(.semibold))
-                            InfoButton(topic: "the usage chart", text: "The same numbers /usage shows. They refresh every few minutes, and with every Claude Code reply on this Mac. The dashed orange line is where you're heading at your pace over the last hour (5-hour) or day (weekly). It shows up after 10 minutes of readings.")
+                            InfoButton(topic: "the usage chart", text: "The same numbers /usage shows. The dashed line is where you're heading at your current pace.")
                             Spacer()
                             Picker("", selection: $chartKey) {
                                 Text("5-hour").tag("five_hour")
@@ -1081,7 +1081,7 @@ struct UsageHeatmapView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("When you use the most, last 7 days").font(.body.weight(.semibold))
-                InfoButton(topic: "the usage heatmap", text: "Each square is one hour. The stronger the colour, the more your 5-hour limit went up in that hour. It fills in as Claude Code runs. A jump between readings more than two hours apart is left out, since it can't be pinned to one hour.")
+                InfoButton(topic: "the usage heatmap", text: "Each square is one hour. Darker means more of your 5-hour limit went in that hour.")
                 Spacer()
             }
             if m.peak <= 0 {
@@ -1261,7 +1261,7 @@ struct ApprovalsTab: View {
                                            description: Text(model.log.isEmpty ? "Every prompt you answer, here or in the terminal, is listed for 30 days. It stays on this Mac." : "Try another filter."))
                 }
             }
-            Text("Kept for 30 days on this Mac. Rules Claude Code applies by itself never reach Heydot, so they aren't listed.")
+            Text("Kept for 30 days on this Mac. Rules Claude Code applies by itself never reach Heydot and aren't listed.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
         .padding(12)
@@ -1297,7 +1297,7 @@ struct WeekView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("This week").font(.body.weight(.semibold))
-                InfoButton(topic: "This week", text: "The last 7 days on this Mac: prompts you answered (here or in the terminal), how long a prompt usually waited for you, how long Claude sat waiting in all, and when your 5-hour limit ran out.")
+                InfoButton(topic: "This week", text: "Your last 7 days on this Mac: prompts answered, how long they waited and when the 5-hour limit ran out.")
                 Spacer()
             }
             if let w = week {
@@ -1350,7 +1350,7 @@ struct DeletedTab: View {
         VStack(alignment: .leading, spacing: 12) {
             if model.deletedItems.isEmpty {
                 ContentUnavailableView("Nothing deleted today", systemImage: "trash",
-                                       description: Text("Sessions you delete stay here for a day, so you can put them back."))
+                                       description: Text("Sessions you delete stay here for a day. Restore puts them back."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(model.deletedItems) { item in

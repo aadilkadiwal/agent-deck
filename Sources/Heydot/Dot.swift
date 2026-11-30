@@ -12,38 +12,39 @@ struct Dot: View {
     var extras = true
     var fps: Double = 30
     var celebrate = true
-    /// The menu bar: every frame there makes macOS re-snapshot the status item, so it holds still frames.
-    var still = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var since = Date()
+    @State private var visible = true
 
     var body: some View {
+        // Dot holds a still face and draws frames only while it blinks, plus a short burst after a mood change for
+        // its reaction: drawing every frame cost about 15% CPU. It stops altogether where nobody sees it or to save power.
+        let moves = !reduceMotion && visible && !Power.shared.saving && !Power.shared.screenOff
         Group {
-            // Idle only blinks, so it draws frames during a blink and holds a still frame in between.
-            // A still Dot does the same in every mood, plus a short burst after a mood change for its reaction.
-            if (mood == .idle || still) && !reduceMotion {
-                TimelineView(BlinkSchedule(fps: fps, burst: still ? since : nil)) { tl in face(tl.date) }
+            if moves {
+                TimelineView(BlinkSchedule(fps: fps, burst: since)) { tl in face(tl.date, moving: true) }
             } else {
-                TimelineView(.animation(minimumInterval: 1 / fps, paused: reduceMotion)) { tl in face(tl.date) }
+                face(.now, moving: false)
             }
         }
         .frame(width: size, height: size)
+        .background(WindowVisibility(visible: $visible))
         // Dot's body is graphite in both appearances, so its colours always take their dark-mode values.
         .environment(\.colorScheme, .dark)
         .onChange(of: mood) { since = Date() }
         .accessibilityHidden(true)
     }
 
-    private func face(_ date: Date) -> some View {
+    private func face(_ date: Date, moving: Bool) -> some View {
         Canvas { ctx, sz in
-            let t = reduceMotion ? 0 : date.timeIntervalSinceReferenceDate
-            let sinceChange = reduceMotion ? 60 : date.timeIntervalSince(since)
-            DotFace(mood: mood, percent: percent, extras: extras, celebrate: celebrate, still: still).draw(&ctx, sz, t: t, sinceChange: sinceChange)
+            let t = moving ? date.timeIntervalSinceReferenceDate : 0
+            let sinceChange = moving ? date.timeIntervalSince(since) : 60
+            DotFace(mood: mood, percent: percent, extras: extras, celebrate: celebrate).draw(&ctx, sz, t: t, sinceChange: sinceChange)
         }
     }
 
     @MainActor static func png(mood: DotMood, percent: Double?, size: CGFloat = 120) -> Data? {
-        let view = Canvas { ctx, sz in DotFace(mood: mood, percent: percent, extras: true, celebrate: true, still: true).draw(&ctx, sz, t: 0, sinceChange: 60) }
+        let view = Canvas { ctx, sz in DotFace(mood: mood, percent: percent, extras: true, celebrate: true).draw(&ctx, sz, t: 0, sinceChange: 60) }
             .frame(width: size, height: size)
             .padding(size * 0.12)
             .background(Color(white: 0.1), in: RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
@@ -127,7 +128,6 @@ private struct DotFace {
     let percent: Double?
     let extras: Bool
     let celebrate: Bool
-    let still: Bool
 
     private let eye = Color(red: 0.95, green: 0.96, blue: 0.98)
     private let ink = Color(red: 0.05, green: 0.06, blue: 0.08)
@@ -152,7 +152,7 @@ private struct DotFace {
             body.stroke(arc(from: 0, to: fraction), with: .color(rim), style: StrokeStyle(lineWidth: 8, lineCap: .round))
         }
         if mood == .working {
-            let start = still ? 0.05 : (t / Motion.pulse).truncatingRemainder(dividingBy: 1)
+            let start = 0.05
             body.stroke(arc(from: start, to: start + 0.22), with: .color(Tone.working), style: StrokeStyle(lineWidth: 8, lineCap: .round))
         }
         body.fill(Path(ellipseIn: CGRect(x: 16, y: 16, width: 88, height: 88)),

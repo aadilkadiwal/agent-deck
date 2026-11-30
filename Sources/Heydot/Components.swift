@@ -22,19 +22,16 @@ struct StateDot: View {
 
     var body: some View {
         let loops = animated && !reduceMotion && (state == .busy || state == .blocked)
-        // Phase comes from the clock, not from when this dot appeared, so every working dot pulses together.
-        TimelineView(.animation(minimumInterval: 1 / 20, paused: !loops)) { tl in
-            let phase = loops ? Motion.beat(tl.date) : 0
-            ZStack {
-                switch state {
-                case .busy: Circle().fill(Tone.working).opacity(1 - 0.45 * (1 - cos(2 * .pi * phase)) / 2)
-                case .idle: Circle().strokeBorder(Color.secondary, lineWidth: 1.5)
-                case .blocked:
-                    Circle().fill(Tone.waiting).scaleEffect(1 + 0.9 * phase).opacity(loops ? 0.5 * (1 - phase) : 0)
-                    Circle().fill(Tone.waiting).padding(1.5)
-                    Circle().strokeBorder(Tone.waiting, lineWidth: 1.2).padding(-1.5)
-                case nil: Circle().strokeBorder(Color.secondary.opacity(0.5), lineWidth: 1.5)
-                }
+        ZStack {
+            switch state {
+            case .busy:
+                if loops { Pulse(color: Tone.working, ripple: false) } else { Circle().fill(Tone.working) }
+            case .idle: Circle().strokeBorder(Color.secondary, lineWidth: 1.5)
+            case .blocked:
+                if loops { Pulse(color: Tone.waiting, ripple: true) }
+                Circle().fill(Tone.waiting).padding(1.5)
+                Circle().strokeBorder(Tone.waiting, lineWidth: 1.2).padding(-1.5)
+            case nil: Circle().strokeBorder(Color.secondary.opacity(0.5), lineWidth: 1.5)
             }
         }
         .keyframeAnimator(initialValue: 1.0, trigger: state) { [still = reduceMotion] v, scale in
@@ -46,6 +43,79 @@ struct StateDot: View {
         .frame(width: 9, height: 9)
         .help(label)
         .accessibilityLabel(label)
+    }
+}
+
+/// The working and waiting pulse as a Core Animation layer animation: the window server plays it without waking the app
+/// for every frame, where a SwiftUI timeline redrew the row 20 times a second. Phase comes from the clock, so every dot
+/// pulses together: working fades to 55% and back, waiting sends out a fading ring.
+private struct Pulse: NSViewRepresentable {
+    let color: Color
+    let ripple: Bool
+
+    func makeNSView(context: Context) -> PulseView { PulseView() }
+    func updateNSView(_ view: PulseView, context: Context) { view.set(color: color, ripple: ripple) }
+
+    final class PulseView: NSView {
+        private let dot = CALayer()
+        private var color = Color.clear, ripple = false
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.masksToBounds = false
+            layer?.addSublayer(dot)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        func set(color: Color, ripple: Bool) {
+            guard color != self.color || ripple != self.ripple else { return }
+            (self.color, self.ripple) = (color, ripple)
+            paint(); start()
+        }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            dot.frame = bounds
+            dot.cornerRadius = bounds.width / 2
+            CATransaction.commit()
+        }
+
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); start() }
+        override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); paint() }
+
+        private func paint() {
+            effectiveAppearance.performAsCurrentDrawingAppearance { dot.backgroundColor = NSColor(color).cgColor }
+        }
+
+        private func start() {
+            dot.removeAllAnimations()
+            guard window != nil else { return }
+            let anim: CAAnimation
+            if ripple {
+                let scale = CABasicAnimation(keyPath: "transform.scale")
+                (scale.fromValue, scale.toValue) = (1, 1.9)
+                let fade = CABasicAnimation(keyPath: "opacity")
+                (fade.fromValue, fade.toValue) = (0.5, 0)
+                let group = CAAnimationGroup()
+                group.animations = [scale, fade]
+                group.duration = Motion.pulse
+                dot.opacity = 0
+                anim = group
+            } else {
+                let fade = CABasicAnimation(keyPath: "opacity")
+                (fade.fromValue, fade.toValue) = (1, 0.55)
+                fade.duration = Motion.pulse / 2
+                fade.autoreverses = true
+                fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                dot.opacity = 1
+                anim = fade
+            }
+            anim.repeatCount = .infinity
+            anim.timeOffset = CACurrentMediaTime().truncatingRemainder(dividingBy: Motion.pulse)
+            dot.add(anim, forKey: "pulse")
+        }
     }
 }
 
