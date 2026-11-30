@@ -211,4 +211,6 @@ Small: two usage bars and "n need you". Medium: bars on the left, up to four ses
 - **Don't** add a key that works outside Agent Deck by default. The only global shortcut is the open-menu key the user records.
 - **Don't** add text below 11 pt or fixed font sizes for text.
 - **Don't** animate the same event in more than one place at once (a waiting prompt gets the card's arrival and the menu bar dot, nothing more).
+- **Don't** draw every frame. Dot holds a still face and moves only to blink or react; looping pulses are Core Animation layer animations. Nothing animates in a window nobody can see, on battery or in Low Power Mode.
+- **Don't** write ", so …" to justify a message. Say what happened, and what to do if there's something to do.
 - **Don't** let a key press from another app approve a risky command.

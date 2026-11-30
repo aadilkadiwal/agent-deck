@@ -148,7 +148,7 @@ public struct ClaudeCLI: Sendable {
         try await typeCommand("/remote-control", into: win, session: s)
         if on {
             guard await waitForPhone(pid: pid, on: true, timeout: 15) else {
-                throw Failure.failed("The phone connection didn't start. Have a look at the session's window.")
+                throw Failure.failed("The phone connection didn't start. Check its window.")
             }
         } else {
             // Once connected, the command opens a menu with Disconnect two rows above the default. While the
@@ -158,12 +158,12 @@ public struct ClaudeCLI: Sendable {
                 if (try? win.screen())?.contains("Disconnect this session") == true { menu = true; return true }
                 return pidFile(pid)?.isOnPhone == false
             }) else {
-                throw Failure.failed("The phone menu didn't open. Have a look at the session's window.")
+                throw Failure.failed("The phone menu didn't open. Check its window.")
             }
             guard menu else { return }
             try win.chooseAbove(2)
             guard await waitForPhone(pid: pid, on: false, timeout: 8) else {
-                throw Failure.failed("Couldn't tell whether the phone disconnected. Have a look at the session's window.")
+                throw Failure.failed("Couldn't tell whether the phone disconnected. Check its window.")
             }
         }
     }
@@ -184,7 +184,7 @@ public struct ClaudeCLI: Sendable {
         try await typeCommand("/clear", into: win, session: s)
         // An unreadable file (mid-write) proves nothing either way, so it counts as "not yet".
         guard await waitFor(timeout: 8, { pidFile(pid).map { $0.sessionId != s.sessionId } ?? false }) else {
-            throw Failure.failed("Couldn't tell whether it started fresh. Have a look at the session's window.")
+            throw Failure.failed("Couldn't tell whether it started fresh. Check its window.")
         }
     }
 
@@ -234,7 +234,7 @@ public struct ClaudeCLI: Sendable {
                 confirmed = true
             }
         }
-        throw Failure.failed("\(s.name) didn't confirm the switch. Have a look at its window.")
+        throw Failure.failed("\(s.name) didn't confirm the switch. Check its window.")
     }
 
     @MainActor
@@ -242,7 +242,7 @@ public struct ClaudeCLI: Sendable {
         let (pid, win) = try typingTarget(s, busyOK: false)
         try await typeCommand("/resume \(id)", into: win, session: s)
         guard await waitFor(timeout: 10, { pidFile(pid)?.sessionId == id }) else {
-            throw Failure.failed("Couldn't tell whether the conversation came back. Have a look at the session's window.")
+            throw Failure.failed("Couldn't tell whether the conversation came back. Check its window.")
         }
     }
 

@@ -61,8 +61,8 @@ Agent Deck has no server and no login. It reads what Claude Code already writes,
 
 | Shows / does | Source |
 |---|---|
-| Running sessions, busy/idle, phone on/off | `~/.claude/sessions/<pid>.json` (watched for changes) + `claude agents --json` |
-| Usage bars | `rate_limits` from the status line JSON, saved by the tap to `~/.claude/agent-deck/status.json` |
+| Running sessions, busy/idle, phone on/off | `~/.claude/sessions/<pid>.json` (watched for changes) + `claude agents --json` when that folder changes, while a window is open, or every minute while a background session runs |
+| Usage bars | `rate_limits` from the status line JSON, saved by the tap to `~/.claude/agent-deck/status.json`. A reading counts as new as the last reply on this Mac, since idle sessions keep rewriting it. When none came in the last 5 minutes, Anthropic's usage endpoint fills in (at most every 10 minutes, every 30 with the screen off), and right after a limit resets, so use on your phone or the web shows up. A reading over 15 minutes old is faded with a note that it may be higher. |
 | History, names, models, sizes | Head and tail of `~/.claude/projects/*/*.jsonl` (cached) |
 | 📱 on a running session (iTerm) | Types `/remote-control` into that exact tab, found by its tty, the same as typing it yourself. It keeps running on the Mac **and** is on your phone. Clicking again chooses *Disconnect* from that menu, so it leaves the phone but keeps running. Works while it's working or running agents too (`/remote-control` runs at once, like in the terminal); not while it's asking you something. If you've typed something in its prompt, nothing is sent and your text is left as it was. |
 | 📱 on a background session | It has no window, so it reopens in iTerm with `claude --resume <id> --remote-control`: on your Mac and your phone. |
@@ -83,7 +83,7 @@ Agent Deck has no server and no login. It reads what Claude Code already writes,
 | Claude's status | Reads `status.claude.com/api/v2/summary.json` every few minutes while a session works or the menu is open. Only the Claude Code and Claude API parts count. Off in Settings → General. |
 | Keep history for 7 / 14 / 30 days | `cleanupPeriodDays` in `~/.claude/settings.json` (Claude Code's own cleanup) |
 | Pace forecast | Usage readings logged to `~/.claude/agent-deck/usage-log.jsonl` (8 days kept). Rate over the last hour (5-hour limit) or day (weekly). |
-| Waiting / finished alerts | `waitingFor` and `status` in each session's pid file, read every 3 s (no process started) |
+| Waiting / finished alerts | `waitingFor` and `status` in each session's pid file, read every 3 s (no process started); every 9 s on battery or in Low Power Mode, every 15 s with nothing running or the screen off |
 | Context bar | `context_window.used_percentage` from the status line JSON, saved per session by the tap to `~/.claude/agent-deck/context/<id>.json`. Updates when Claude Code refreshes the status line. |
 | Compact context | Types `/compact` into the session (idle only; same safety rules as the phone button). The session keeps its id; its context bar updates when Claude Code finishes the summary. |
 | Clear context | Types `/clear` into the session (idle only; same safety rules as the phone button). It starts fresh in the same window; the old conversation stays in Recent, and *Undo* types `/resume <old id>` to bring it back. |
@@ -103,7 +103,7 @@ Agent Deck has no server and no login. It reads what Claude Code already writes,
 | Claude storage / leftovers | Settings shows sizes of conversations, scratchpads and undo backups, and finds per-session data whose transcript is gone (unused for over a day). Clean up by hand or once a day automatically. |
 
 Notes:
-- Usage only updates while a Claude Code session is active, because that's when Claude Code sends it. The dropdown shows how old the numbers are.
+- Anthropic allows about one usage check per 10 minutes per login, so use on another device can take up to 10 minutes to show. The dropdown says when the numbers are older than 15 minutes.
 - Background sessions only start in folders you've trusted. If a folder isn't trusted yet, the app offers to open it in iTerm so you can accept the prompt.
 - Prompts: switch *Answer Claude's prompts from Agent Deck* off in Settings and Claude Code asks only in the terminal (the hooks stay installed and do nothing). Questions are answered in the dropdown; their notification only shows the question.
 - Deleting history frees space on your Mac. Sessions listed on claude.ai or in the phone app are kept on Anthropic's servers and aren't affected.

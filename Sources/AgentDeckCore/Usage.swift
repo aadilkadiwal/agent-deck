@@ -38,6 +38,8 @@ public struct UsageSnapshot: Equatable, Sendable {
     public let updatedAt: Date
 
     public func window(_ key: String) -> LimitWindow? { windows.first { $0.key == key } }
+    /// The same numbers, dated when they were last true rather than when they were last written.
+    public func dated(_ d: Date) -> UsageSnapshot { UsageSnapshot(windows: windows, model: model, updatedAt: d) }
     public var fiveHour: LimitWindow? { window("five_hour") }
     public var weekly: LimitWindow? { window("seven_day") }
 
@@ -79,6 +81,24 @@ public struct UsageSnapshot: Equatable, Sendable {
             return Forecast.sameWindow(reset, oReset) && w.usedPercent < o.usedPercent ? o : w
         }
         return UsageSnapshot(windows: ws, model: model, updatedAt: updatedAt)
+    }
+}
+
+/// When to ask Anthropic for the account's usage. It allows about one check per 10 minutes per login, shared with
+/// Claude Code's own `/usage`, so each one goes where it tells you something this Mac doesn't know.
+public enum UsageCheck {
+    public static let gap: TimeInterval = 600
+
+    /// - localAsOf: the last reply on this Mac. Each reply carries the whole account's numbers.
+    /// - reset: the latest limit reset that has passed while the shown numbers are from before it.
+    public static func due(now: Date, lastCheck: Date, backoff: TimeInterval, localAsOf: Date?, reset: Date?, screenOff: Bool) -> Bool {
+        let since = now.timeIntervalSince(lastCheck)
+        guard since >= max(gap, backoff) else { return false }
+        // Use on another device since the reset is invisible here until someone asks.
+        if let reset, reset > max(lastCheck, localAsOf ?? .distantPast) { return true }
+        if let localAsOf, now.timeIntervalSince(localAsOf) < 300 { return false }
+        // Nobody sees the bars: a limit warning still comes, later. Checks pick up again when the screen wakes.
+        return !screenOff || since >= 1800
     }
 }
 

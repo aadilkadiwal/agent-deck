@@ -165,6 +165,8 @@ final class AppModel {
     /// Sessions whose plan was approved with "auto-accept edits": applied at their next edit prompt.
     private var autoAcceptEdits = Set<String>()
     private var lastAccountFetch = Date.distantPast
+    private var lastBusyHere: Date?
+    private var lastReplyHere: Date?
     private var accountBackoff: TimeInterval = 0
     private var lastAccount = ClaudeAccount.current()
     private var historyLoaded = false
@@ -229,18 +231,19 @@ final class AppModel {
         watch(paths.appDir)
         // Cheap tick: re-reads the small session files and the usage snapshot (no processes started),
         // so "waiting for you" shows within seconds. `claude agents` runs only when due, see refresh().
-        // With no session, window or queued start, every fifth tick is enough: the folder watchers catch a new session.
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 self.ticks += 1
-                guard !self.isQuiet || self.ticks % 5 == 0 else { return }
+                guard self.ticks % self.tickStride == 0 else { return }
                 Task { await self.refresh() }
                 Task { await self.refreshUsage() }
                 self.notifier.flushHeld(); self.remindWaiting(); self.checkServiceStatus(every: 300)
                 self.startDueQueued()
             }
         }
+        // A second of slack lets macOS wake the Mac once for this and other timers together.
+        timer?.tolerance = 1
         notifier.askForFocusStatus()
         let activityLog = self.activityLog, recentlyDeleted = self.recentlyDeleted
         Task {
@@ -253,6 +256,13 @@ final class AppModel {
     }
 
     private var isQuiet: Bool { live.isEmpty && !menuOpen && !detailsOpen && queued.isEmpty && approvals.isEmpty }
+
+    /// Ticks are 3 s apart. With nothing running, or the screen off, every fifth is enough: the folder watchers and the
+    /// hook bring news in between. On battery or in Low Power Mode, every third unless a window is open.
+    private var tickStride: Int {
+        if isQuiet || Power.shared.screenOff { return 5 }
+        return Power.shared.saving && !menuOpen && !detailsOpen ? 3 : 1
+    }
 
     var liveIds: Set<String> { Set(live.map(\.sessionId)) }
     var closed: [HistorySession] { history.filter { !liveIds.contains($0.sessionId) } }
@@ -275,13 +285,20 @@ final class AppModel {
 
     private(set) var usageIsAccount = false
 
+    /// The latest reset the shown numbers haven't caught up with. Until a new reading comes, the 0% is a guess:
+    /// Claude may have run on another device since.
+    var passedReset: Date? { usage?.windows.compactMap(\.resetsAt).filter { $0 <= Date() }.max() }
+
+    /// A check can still bring new numbers (signed in, login not expired).
+    var canCheckUsage: Bool { accountStatus != .signedOut && accountStatus != .expired }
+
     var usageSourceText: String {
-        let when = usage.map { " · updated \(Fmt.ago($0.updatedAt))" } ?? ""
+        let when = usage.map { " · checked \(Fmt.ago($0.updatedAt))" } ?? ""
         switch accountStatus {
         case .signedOut?: return "Not signed in to Claude Code"
         case .expired?: return "Your login expired. Open Claude Code once to fix it."
-        case .rateLimited?: return "Anthropic asked us to slow down. Trying again in \(Int(accountBackoff / 60)) min."
-        case .failed?: return "Couldn't reach Anthropic, so these are this Mac's last numbers" + when
+        case .rateLimited?: return "Anthropic is limiting checks. Next one in \(Int(accountBackoff / 60)) min."
+        case .failed?: return "Couldn't reach Anthropic. Showing this Mac's last numbers" + when
         case .ok?, nil:
             guard usage != nil else { return "None yet. They arrive with your next Claude Code message." }
             return (usageIsAccount ? "From Anthropic, for the whole account" : "From Claude Code on this Mac") + when
@@ -425,12 +442,18 @@ final class AppModel {
     }
 
     private func refreshOnce(history forceHistory: Bool, agents forceAgents: Bool) async {
-        let agentsEvery: TimeInterval = (menuOpen || detailsOpen) ? 5 : 60
-        if let cli, forceAgents || Date().timeIntervalSince(lastAgentsFetch) >= agentsEvery {
+        // `claude agents` starts a process each time. The sessions folder watcher asks for it when a session starts or
+        // ends; between those it's needed only while a window shows sessions, or for background sessions, which can run
+        // without a file in that folder.
+        let agentsEvery: TimeInterval? = menuOpen || detailsOpen ? 5 : live.contains { $0.kind == .background && !$0.isLeftover } ? 60 : nil
+        let agentsDue = lastAgentsFetch == .distantPast || agentsEvery.map { Date().timeIntervalSince(lastAgentsFetch) >= $0 } ?? false
+        if let cli, forceAgents || agentsDue {
             lastAgentsFetch = Date()
             lastAgents = await cli.listAgentsJSON()
         }
         let next = LiveSessions.load(paths, agentsJSON: lastAgents).sorted { $0.startedAt > $1.startedAt }
+        // A session working in a terminal here gets the account's numbers with each reply, on its status line.
+        if next.contains(where: { $0.state == .busy && $0.kind == .interactive }) { lastBusyHere = Date() }
         if next != live {
             let now = Date()
             let before = Dictionary(live.map { ($0.sessionId, $0) }, uniquingKeysWith: { a, _ in a })
@@ -468,8 +491,9 @@ final class AppModel {
         if ctx != context { context = ctx }
         dropAnsweredElsewhere()
         await refreshUsage()
-        writeWidget()
-        if forceHistory || Date().timeIntervalSince(lastHistoryScan) > 60 { await refreshHistory() }
+        if !Power.shared.screenOff { writeWidget() }
+        let historyEvery: TimeInterval = Power.shared.saving || Power.shared.screenOff ? 300 : 60
+        if forceHistory || Date().timeIntervalSince(lastHistoryScan) > historyEvery { await refreshHistory() }
         if Date().timeIntervalSince(lastRecentUse) > (live.contains { $0.state == .busy } ? 20 : 60) { await refreshRecentUse() }
         if live.contains(where: { $0.state == .busy }), Date().timeIntervalSince(lastStuckCheck) >= 20 { await checkStuck() }
     }
@@ -482,7 +506,7 @@ final class AppModel {
         case "acceptEdits": ("Accept edits", "Claude edits files and runs file commands in this folder without asking. Other commands still ask.")
         case "plan": ("Plan", "Claude plans first and asks before changing anything.")
         case "auto": ("Auto", "Claude Code decides which commands are safe to run without asking.")
-        case "bypassPermissions": ("Bypass", "Claude runs everything without asking, so no prompts come here.")
+        case "bypassPermissions": ("Bypass", "Claude runs everything without asking. No prompts come here.")
         case "dontAsk": ("Don't ask", "Anything not already allowed is refused without asking.")
         default: nil
         }
@@ -644,11 +668,12 @@ final class AppModel {
             accountStatus = nil
             lastAccountFetch = .distantPast
         }
-        // The status line carries the whole account's numbers too, so only a Mac where it has gone quiet
-        // (nobody using Claude here) asks Anthropic. Keeps a shared login well under the endpoint's rate limit.
-        let local = UsageSnapshot.load(paths)
-        let localFresh = local.map { Date().timeIntervalSince($0.updatedAt) < 300 } ?? false
-        if !localFresh, Date().timeIntervalSince(lastAccountFetch) >= max(600, accountBackoff) {
+        // The status line carries the whole account's numbers as of a session's last reply. Idle sessions keep rewriting
+        // it with those, so the file's date says nothing: a reading is as new as the last reply on this Mac.
+        let asOf = [lastBusyHere, lastReplyHere].compactMap { $0 }.max()
+        let local = UsageSnapshot.load(paths).map { s in asOf.map { s.dated(min(s.updatedAt, $0)) } ?? s }
+        if UsageCheck.due(now: Date(), lastCheck: lastAccountFetch, backoff: accountBackoff, localAsOf: asOf,
+                          reset: passedReset, screenOff: Power.shared.screenOff) {
             lastAccountFetch = Date()
             var r = await AccountUsage.fetch()
             // ponytail: the endpoint allows about one request per 10 minutes per login (measured); Claude Code's
@@ -693,6 +718,7 @@ final class AppModel {
         let h = await Task.detached { scanner.scan() }.value
         if h != history {
             history = h
+            lastReplyHere = h.compactMap(\.lastAt).max()
             updateRecentFolders()
             let found = Self.clearedConversations(h)
             if found != beforeClear { beforeClear = found }

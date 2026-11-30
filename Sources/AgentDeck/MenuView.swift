@@ -295,7 +295,7 @@ struct MenuView: View {
                 Dot(mood: allClear ? .done : model.mood(for: model.closestWindow), percent: model.shownPercent, size: 36, celebrate: false)
             }
             .buttonStyle(.plain)
-            .help("Dot's rim is your closest limit. Click for usage details.")
+            .help("Dot's ring is your closest limit. Click for usage details.")
             .accessibilityLabel("Usage details")
             VStack(alignment: .leading, spacing: 1) {
                 if urgent {
@@ -413,13 +413,15 @@ struct MenuView: View {
 
     @ViewBuilder private var usage: some View {
         if let u = model.usage {
-            let stale = Date().timeIntervalSince(u.updatedAt) > 600
+            // Limits are shared with every device on the account, so an old reading may be well below the real one.
+            let age = Date().timeIntervalSince(u.updatedAt), stale = age > 900
+            let reset = model.passedReset, checking = reset != nil && model.canCheckUsage
             Button { model.showDetails?(.usage) } label: {
                 VStack(spacing: 8) {
-                    if let w = u.fiveHour { Meter(window: w, forecast: model.forecast(w)) }
-                    if let w = u.weekly { Meter(window: w, forecast: model.forecast(w)) }
+                    if let w = u.fiveHour { Meter(window: w, forecast: model.forecast(w), checking: checking) }
+                    if let w = u.weekly { Meter(window: w, forecast: model.forecast(w), checking: checking) }
                 }
-                .opacity(stale ? 0.6 : 1)
+                .opacity(stale ? 0.55 : 1)
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: Radius.row).fill(usageHover ? Color.primary.opacity(0.05) : .clear))
                 .contentShape(Rectangle())
@@ -427,12 +429,19 @@ struct MenuView: View {
             .buttonStyle(PressableStyle())
             .onHover { usageHover = $0 }
             .animation(Motion.fast(reduceMotion), value: usageHover)
-            .help(stale ? "Couldn't reach Anthropic. These update with your next Claude Code message."
-                  : "\(model.usageIsAccount ? "Whole account, every Mac on this login" : u.model ?? "Usage") · updated \(Fmt.ago(u.updatedAt)). Click for details.")
-            if stale {
-                Text("Updated \(Fmt.ago(u.updatedAt)). It refreshes with your next message.")
+            .help("\(model.usageIsAccount ? "Whole account, every device on this login" : u.model ?? "Usage") · checked \(Fmt.ago(u.updatedAt)). Click for details.")
+            if let reset {
+                Text("Reset at \(Fmt.clock(reset))\(checking ? " · checking…" : "")")
                     .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 8)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .help(checking ? "Checking how much was used since, in case Claude ran on another device." : model.usageSourceText)
+            } else if stale {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Checked \(Fmt.ago(u.updatedAt)).").foregroundStyle(.secondary)
+                    Text("May be higher if you used Claude on another device.").foregroundStyle(Tone.warnText)
+                }
+                .font(.subheadline).padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(model.usageSourceText)
             }
             LastHourBar(model: model, collapsible: true).font(.subheadline).padding(.horizontal, 8).padding(.top, 4)
             // Sonnet shares the 5-hour limit, so switching helps only before it's reached.
@@ -454,7 +463,7 @@ struct MenuView: View {
                 Button {
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")!)
                 } label: {
-                    Label("Notifications are off, so you won't hear about limits. Turn them on", systemImage: "bell.slash")
+                    Label("Notifications are off. Turn them on to hear about limits", systemImage: "bell.slash")
                         .font(.subheadline).foregroundStyle(Tone.warnText).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.plain).padding(.horizontal, 8).padding(.top, 6)
@@ -601,7 +610,7 @@ struct MenuView: View {
                 Text(g.name).font(.callout.weight(.semibold))
                 if g.sessions.contains(where: { $0.state == .blocked }) {
                     Image(systemName: "exclamationmark.circle.fill").font(.system(size: 9)).foregroundStyle(Tone.waiting)
-                        .help("Something here needs you")
+                        .help("Waiting for you")
                 }
                 Spacer()
                 Text("\(g.sessions.count)").font(.subheadline).foregroundStyle(.secondary)
@@ -728,7 +737,7 @@ struct MenuView: View {
     }
 
     private func blocker(_ s: LiveSession, _ verb: String) -> String? {
-        if s.kind == .background { return "It runs without a window, so there's nothing to \(verb)." }
+        if s.kind == .background { return "Can't \(verb) a session without a window." }
         return model.typingBlockers[s.sessionId] ?? (s.state == .busy ? "Wait until it finishes its reply." : nil)
     }
 
@@ -758,7 +767,7 @@ struct MenuView: View {
         case "k": if let why = blocker(s, "clear") { unavailable(why) } else { askClear(s) }
         case "c": if let why = blocker(s, "compact") { unavailable(why) } else { askCompact(s) }
         case "r":
-            if s.kind == .background { unavailable("It runs without a window, so it can't be renamed here.") }
+            if s.kind == .background { unavailable("Can't rename a session without a window.") }
             else if let why = model.typingBlockers[sid] { unavailable(why) } else { confirm = .renameLive(s) }
         case "m": if let why = replyBlocker(s) { unavailable(why) } else { confirm = .reply(s) }
         case "." where command: if s.stopAsksFirst { confirm = .stop(s) } else { model.stop(s) }
@@ -862,7 +871,7 @@ struct MenuView: View {
                 ConfirmRow(message: "Stop \(Fmt.count(idle.count, "idle session"))? You can resume any of them from Recent.",
                            confirmTitle: "Stop all", destructive: true, cancel: { confirm = nil }) { confirm = nil; idle.forEach(model.stop) }
             case .compact(let s):
-                ConfirmRow(message: "Compact this conversation? Claude keeps a summary and lets go of the details. Nothing is deleted.",
+                ConfirmRow(message: "Compact this conversation? Claude keeps a short summary. Nothing is deleted.",
                            confirmTitle: "Compact", cancel: { confirm = nil }) { confirm = nil; model.compact(s) }
             case .clearContext(let s):
                 ConfirmRow(message: "Start fresh in the same window? You can undo it.",
@@ -882,7 +891,7 @@ struct MenuView: View {
                     HStack(spacing: 8) {
                         EntryField(placeholder: "Reply to Claude", button: s.state == .busy ? "Queue" : "Send") { text in confirm = nil; if let text { model.reply(s, text) } }
                     }
-                    Text(s.state == .busy ? "It's working, so this goes out when it finishes · Esc cancels" : "Types it into its terminal tab and presses Return · Esc cancels")
+                    Text(s.state == .busy ? "Sends when it finishes its reply · Esc cancels" : "Types it into its terminal tab and presses Return · Esc cancels")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 .task(id: s.sessionId) { replyContext = await model.lastReplyLine(s.sessionId) }
@@ -1010,7 +1019,7 @@ struct MenuView: View {
         case .live(let sid):
             guard let s = model.live.first(where: { $0.sessionId == sid }) else { return [] }
             let open = DeckAction(title: s.kind == .interactive ? "Show its window" : "Open in \(TerminalApp.current.title)", key: "⏎") { model.open(s) }
-            let working = model.working.contains(sid) ? "Still doing the last thing. Try again in a moment." : nil
+            let working = model.working.contains(sid) ? "Still busy with the last action. Try again shortly." : nil
             let typing = model.typingBlockers[sid]
             var list = [open]
             if !s.isLeftover {
@@ -1020,7 +1029,7 @@ struct MenuView: View {
                                        unavailable: working ?? blocker(s, "compact")) { askCompact(s) })
                 list.append(DeckAction(title: phoneTitle(s), key: "P", unavailable: working ?? typing) { togglePhone(s) })
                 list.append(DeckAction(title: "Rename…", key: "R",
-                                       unavailable: working ?? (s.kind == .background ? "It runs without a window, so it can't be renamed here." : typing)) { confirm = .renameLive(s) })
+                                       unavailable: working ?? (s.kind == .background ? "Can't rename a session without a window." : typing)) { confirm = .renameLive(s) })
                 list.append(DeckAction(title: "Clear context…", key: "K", unavailable: working ?? blocker(s, "clear")) { askClear(s) })
             }
             if let url = s.phoneURL { list.append(DeckAction(title: "Copy phone link") { copy(url.absoluteString) }) }
@@ -1126,7 +1135,7 @@ struct NewSessionPanel: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Work in a new worktree")
                         Text(worktree ? "New worktree: \(Fmt.folderTitle(folder))/\(name.isEmpty ? "named by Claude" : ClaudeCLI.ShellLine.slug(name))"
-                                      : "Its own branch and folder, so it can't touch your checkout")
+                                      : "Its own branch and folder, away from your checkout")
                             .font(.subheadline).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -1449,7 +1458,7 @@ struct WelcomeCard: View {
                         Spacer()
                         Text("\(doneCount) of 3").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                     }
-                    Text("My rim is your usage limit, and my face shows what your sessions need. ⌘K on any row shows everything you can do.")
+                    Text("The ring shows your closest limit. The face shows what needs you. ⌘K on any row shows everything you can do.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -1457,7 +1466,7 @@ struct WelcomeCard: View {
                 setup
                 step(answeredHere, "Answer a prompt from here") {
                     Button("Try one") { model.sendTestPrompt() }.controlSize(.small)
-                        .help("Sends a harmless test prompt through Claude Code's hook. Nothing runs.")
+                        .help("Sends a test prompt through Claude Code's hook. Nothing runs.")
                         .disabled(!hooksOK || model.setupTest != nil && model.setupTest?.answered == .waiting)
                 }
                 step(MenuHotkey(stored: menuHotkey) != nil, "Choose a shortcut (optional)") {
