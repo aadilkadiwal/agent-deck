@@ -1,6 +1,6 @@
 ---
 name: Heydot
-description: A calm macOS menu bar deck for answering and steering coding-agent sessions.
+description: A calm macOS menu bar companion for answering and steering coding-agent sessions.
 colors:
   accent: "#007AFF"
   waiting: "#CC6200"

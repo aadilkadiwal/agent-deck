@@ -982,74 +982,74 @@ struct MenuView: View {
         }
     }
 
-    private func actions(for item: Item) -> [DeckAction] {
+    private func actions(for item: Item) -> [RowAction] {
         switch item {
         case .card(let id):
             guard let r = model.approvals.first(where: { $0.id == id }), model.outcomes[id] == nil else { return [] }
-            var list: [DeckAction] = []
+            var list: [RowAction] = []
             switch r.kind {
             case .permission:
                 if let risk = r.risk {
-                    list.append(DeckAction(title: "Allow once", detail: "Risky: \(risk)") { model.answer(id, .allow(always: false)) })
+                    list.append(RowAction(title: "Allow once", detail: "Risky: \(risk)") { model.answer(id, .allow(always: false)) })
                 } else {
-                    list.append(DeckAction(title: "Allow", key: "⌘⏎") { model.answer(id, .allow(always: false)) })
+                    list.append(RowAction(title: "Allow", key: "⌘⏎") { model.answer(id, .allow(always: false)) })
                     if let folders = r.directoryLabel {
-                        list.append(DeckAction(title: "Allow \(folders) for this session", detail: "Claude can work there without asking until the session ends") {
+                        list.append(RowAction(title: "Allow \(folders) for this session", detail: "Claude can work there without asking until the session ends") {
                             model.answer(id, .allowDirectories)
                         })
                     }
                     if let rule = r.alwaysLabel {
                         for scope in RuleScope.allCases {
                             let title = scope == .session ? "Allow for this session" : scope == .project ? "Always allow in \(Fmt.folderTitle(r.cwd))" : "Always allow in every project"
-                            list.append(DeckAction(title: title, detail: rule) {
+                            list.append(RowAction(title: title, detail: rule) {
                                 model.answer(id, .allow(always: true, scope: scope))
                             })
                         }
                     }
                 }
             case .plan:
-                list.append(DeckAction(title: "Approve plan", key: "⌘⏎") { model.approvePlan(r, acceptEdits: false) })
-                list.append(DeckAction(title: "Approve, auto-accept edits") { model.approvePlan(r, acceptEdits: true) })
+                list.append(RowAction(title: "Approve plan", key: "⌘⏎") { model.approvePlan(r, acceptEdits: false) })
+                list.append(RowAction(title: "Approve, auto-accept edits") { model.approvePlan(r, acceptEdits: true) })
             case .question:
                 break
             }
-            list.append(DeckAction(title: "Answer in the terminal", key: "⏎") { model.openSession(id: r.sessionId) })
-            if r.kind == .permission { list.append(DeckAction(title: "Deny", key: "⌘⌫", destructive: true) { model.answer(id, .deny) }) }
+            list.append(RowAction(title: "Answer in the terminal", key: "⏎") { model.openSession(id: r.sessionId) })
+            if r.kind == .permission { list.append(RowAction(title: "Deny", key: "⌘⌫", destructive: true) { model.answer(id, .deny) }) }
             return list
         case .live(let sid):
             guard let s = model.live.first(where: { $0.sessionId == sid }) else { return [] }
-            let open = DeckAction(title: s.kind == .interactive ? "Show its window" : "Open in \(TerminalApp.current.title)", key: "⏎") { model.open(s) }
+            let open = RowAction(title: s.kind == .interactive ? "Show its window" : "Open in \(TerminalApp.current.title)", key: "⏎") { model.open(s) }
             let working = model.working.contains(sid) ? "Still busy with the last action. Try again shortly." : nil
             let typing = model.typingBlockers[sid]
             var list = [open]
             if !s.isLeftover {
-                list.append(DeckAction(title: model.queuedReplies[sid] == nil ? "Reply…" : "Replace queued reply…", key: "M",
+                list.append(RowAction(title: model.queuedReplies[sid] == nil ? "Reply…" : "Replace queued reply…", key: "M",
                                        unavailable: working ?? replyBlocker(s)) { confirm = .reply(s) })
-                list.append(DeckAction(title: "Compact context…", detail: "Frees up context. Claude keeps a summary.", key: "C",
+                list.append(RowAction(title: "Compact context…", detail: "Frees up context. Claude keeps a summary.", key: "C",
                                        unavailable: working ?? blocker(s, "compact")) { askCompact(s) })
-                list.append(DeckAction(title: phoneTitle(s), key: "P", unavailable: working ?? typing) { togglePhone(s) })
-                list.append(DeckAction(title: "Rename…", key: "R",
+                list.append(RowAction(title: phoneTitle(s), key: "P", unavailable: working ?? typing) { togglePhone(s) })
+                list.append(RowAction(title: "Rename…", key: "R",
                                        unavailable: working ?? (s.kind == .background ? "Can't rename a session without a window." : typing)) { confirm = .renameLive(s) })
-                list.append(DeckAction(title: "Clear context…", key: "K", unavailable: working ?? blocker(s, "clear")) { askClear(s) })
+                list.append(RowAction(title: "Clear context…", key: "K", unavailable: working ?? blocker(s, "clear")) { askClear(s) })
             }
-            if let url = s.phoneURL { list.append(DeckAction(title: "Copy phone link") { copy(url.absoluteString) }) }
-            list.append(DeckAction(title: "Copy session ID") { copy(s.sessionId) })
+            if let url = s.phoneURL { list.append(RowAction(title: "Copy phone link") { copy(url.absoluteString) }) }
+            list.append(RowAction(title: "Copy session ID") { copy(s.sessionId) })
             if s.state == .idle && !s.isLeftover && model.count(.idle) > 1 {
-                list.append(DeckAction(title: "Stop all idle…", destructive: true) { confirm = .stopIdle })
+                list.append(RowAction(title: "Stop all idle…", destructive: true) { confirm = .stopIdle })
             }
-            list.append(DeckAction(title: s.isLeftover ? "Remove from list" : s.stopAsksFirst ? "Stop session…" : "Stop session", key: "⌘.", destructive: true,
+            list.append(RowAction(title: s.isLeftover ? "Remove from list" : s.stopAsksFirst ? "Stop session…" : "Stop session", key: "⌘.", destructive: true,
                                    unavailable: working) { if s.stopAsksFirst { confirm = .stop(s) } else { model.stop(s) } })
             return list
         case .closed(let sid):
             guard let h = model.closed.first(where: { $0.sessionId == sid }) else { return [] }
             return [
-                DeckAction(title: "Resume in \(TerminalApp.current.title)", key: "⏎") { model.resumeInTerminal(h) },
-                DeckAction(title: previewing == sid ? "Hide preview" : "Preview") {
+                RowAction(title: "Resume in \(TerminalApp.current.title)", key: "⏎") { model.resumeInTerminal(h) },
+                RowAction(title: previewing == sid ? "Hide preview" : "Preview") {
                     withAnimation(Motion.snappy(reduceMotion)) { previewing = previewing == sid ? nil : sid }
                 },
-                DeckAction(title: "Rename…") { confirm = .renameClosed(h) },
-                DeckAction(title: "Copy session ID") { copy(h.sessionId) },
-                DeckAction(title: "Delete…", destructive: true) { confirm = .delete(h) },
+                RowAction(title: "Rename…") { confirm = .renameClosed(h) },
+                RowAction(title: "Copy session ID") { copy(h.sessionId) },
+                RowAction(title: "Delete…", destructive: true) { confirm = .delete(h) },
             ]
         }
     }
@@ -1341,7 +1341,7 @@ struct DeleteConfirm: View {
     }
 }
 
-struct DeckAction {
+struct RowAction {
     let title: String
     var detail: String?
     var key = ""
@@ -1352,13 +1352,13 @@ struct DeckAction {
 
 struct ActionPanel: View {
     let title: String
-    let actions: [DeckAction]
+    let actions: [RowAction]
     let close: () -> Void
     @State private var query = ""
     @State private var index = 0
     @FocusState private var focused: Bool
 
-    private var shown: [DeckAction] {
+    private var shown: [RowAction] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         return q.isEmpty ? actions : actions.filter { $0.title.lowercased().contains(q) }
     }
@@ -1408,7 +1408,7 @@ struct ActionPanel: View {
         .accessibilityAddTraits(.isModal)
     }
 
-    private func run(_ list: [DeckAction]) {
+    private func run(_ list: [RowAction]) {
         guard list.indices.contains(index) else { return }
         let a = list[index]
         guard a.unavailable == nil else { NSSound.beep(); return }
@@ -1416,7 +1416,7 @@ struct ActionPanel: View {
         a.run()
     }
 
-    private func row(_ a: DeckAction, selected: Bool) -> some View {
+    private func row(_ a: RowAction, selected: Bool) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(a.title).font(.callout)
