@@ -1,6 +1,6 @@
 # Heydot
 
-A macOS menu bar app for your [Claude Code](https://claude.com/claude-code) sessions:
+Dot says hey when a Claude Code session needs you. A macOS menu bar app for your [Claude Code](https://claude.com/claude-code) sessions:
 
 - **Usage at a glance**: Dot, the app's face, opens the menu with one line ("2 working · 1 idle", "Nothing needs you") and slim bars for your 5-hour and weekly limits, with reset times. They're the same numbers `/usage` shows. A bar is grey, turns orange at your warning level and red when it's full, and tells you when you'll run out at your current pace. A thin tick marks how much of the window's time has gone, so you can see at a glance whether you're ahead of pace. In the menu bar, Dot's rim is the same meter, and a number joins it from 50%: "86% · full ~14:48", "100% · back 15:45".
 - **Running and Recent**: the menu opens on what's running, newest first. A blue dot means it's working, orange means it needs you. Under each name you see its folder, its branch when it isn't main, and what it's doing ("shop-api · Bash: npm test 1:23"). Context shows once it passes 70%. Recent is one click away, with the last 15 sessions to preview or resume. Search looks through both. ⌘1 and ⌘2 switch. A small chip shows a session's mode when it isn't the default (Accept edits, Plan, Auto, Bypass). After `/clear` both halves keep the same name, so the older one says *before clear* with its first prompt.

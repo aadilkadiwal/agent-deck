@@ -1,7 +1,7 @@
 {
   "name": "heydot",
   "version": "1.0.0",
-  "description": "A macOS menu bar deck for Claude Code: answer its prompts from the menu bar, see every session and your usage limits.",
+  "description": "A macOS menu bar companion for Claude Code: answer its prompts from the menu bar, see every session and your usage limits.",
   "bin": { "heydot": "npx.mjs" },
   "files": ["npx.mjs"],
   "os": ["darwin"],

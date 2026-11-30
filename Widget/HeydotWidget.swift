@@ -73,7 +73,7 @@ struct StateDot: View {
     }
 }
 
-struct DeckWidgetView: View {
+struct SessionsWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: Entry
 
@@ -132,9 +132,9 @@ struct DeckWidgetView: View {
     }
 }
 
-struct DeckWidget: Widget {
+struct SessionsWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "Heydot", provider: Provider()) { DeckWidgetView(entry: $0) }
+        StaticConfiguration(kind: "Heydot", provider: Provider()) { SessionsWidgetView(entry: $0) }
             .configurationDisplayName("Heydot")
             .description("Your Claude usage limits and what each session is doing.")
             .supportedFamilies([.systemSmall, .systemMedium])
@@ -142,6 +142,6 @@ struct DeckWidget: Widget {
 }
 
 @main
-struct DeckWidgets: WidgetBundle {
-    var body: some Widget { DeckWidget() }
+struct SessionsWidgets: WidgetBundle {
+    var body: some Widget { SessionsWidget() }
 }
