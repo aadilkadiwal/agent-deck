@@ -59,16 +59,18 @@ struct MenuHotkey: Equatable {
 
     static var current: MenuHotkey? { MenuHotkey(stored: UserDefaults.standard.string(forKey: key) ?? "") }
 
-    /// nil for a key press that can't be a shortcut. It needs ⌃ or ⌥, or ⌘ with ⇧,
-    /// so a plain ⌘ letter never takes Copy or Save away from every other app.
+    /// nil for a key press that can't be a shortcut. It needs two of ⌃⌥⌘, or ⌘⇧, or any of them with an F key:
+    /// one modifier alone would take ⌘C, ⌃C (stopping Claude in the terminal) or ⌥E (typing é) from every app.
     init?(event: NSEvent) {
         let f = event.modifierFlags.intersection([.control, .option, .shift, .command])
-        guard f.contains(.control) || f.contains(.option) || f.isSuperset(of: [.command, .shift]) else { return nil }
+        let code = Int(event.keyCode)
+        let fKeys = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12]
+        let held = [NSEvent.ModifierFlags.control, .option, .command].filter(f.contains).count
+        guard held >= 2 || f.isSuperset(of: [.command, .shift]) || (held == 1 && fKeys.contains(code)) else { return nil }
         let names: [Int: String] = [kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Delete: "⌫", kVK_ForwardDelete: "⌦",
                                     kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
                                     kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6",
                                     kVK_F7: "F7", kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12"]
-        let code = Int(event.keyCode)
         guard let key = names[code] ?? event.characters(byApplyingModifiers: [])?.uppercased(), !key.isEmpty, code != kVK_Escape else { return nil }
         var mods = 0, symbols = ""
         if f.contains(.control) { mods |= controlKey; symbols += "⌃" }

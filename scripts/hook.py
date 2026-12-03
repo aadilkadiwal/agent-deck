@@ -11,6 +11,7 @@ there's no answer, this prints nothing and the prompt in the terminal works as u
 Python 3.9 standard library only (what ships with macOS).
 """
 import json
+import shlex
 import os
 import shutil
 import socket
@@ -122,6 +123,8 @@ def load(path):
 
 
 def save(path, data):
+    # Write through a symlinked settings.json (dotfiles) instead of replacing the link with a file.
+    path = os.path.realpath(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path) and not os.path.exists(path + ".heydot-backup"):
         shutil.copy2(path, path + ".heydot-backup")
@@ -138,10 +141,14 @@ def ours(handler):
 
 def without_ours(hooks):
     out = {}
-    for event, groups in (hooks or {}).items():
+    for event, groups in (hooks if isinstance(hooks, dict) else {}).items():
+        # Not a list: not ours and not ours to judge, so it stays exactly as the user wrote it.
+        if not isinstance(groups, list):
+            out[event] = groups
+            continue
         kept = []
-        for g in groups if isinstance(groups, list) else []:
-            inner = [h for h in g.get("hooks", [])] if isinstance(g, dict) else []
+        for g in groups:
+            inner = g.get("hooks") if isinstance(g, dict) and isinstance(g.get("hooks"), list) else []
             mine = [h for h in inner if ours(h)]
             if not mine:
                 kept.append(g)
@@ -181,10 +188,11 @@ def install():
     data = load(CLAUDE_SETTINGS)
     if data is None:
         print("  %s isn't valid JSON; fix it and try again" % CLAUDE_SETTINGS)
-        return
+        sys.exit(1)
     hooks = without_ours(data.get("hooks"))
     for event, groups in claude_hooks().items():
-        hooks[event] = hooks.get(event, []) + groups
+        mine = hooks.get(event, [])
+        hooks[event] = (mine if isinstance(mine, list) else [mine]) + groups
     data["hooks"] = hooks
     save(CLAUDE_SETTINGS, data)
     print("  hooks installed")
@@ -198,13 +206,16 @@ def uninstall():
     if "hooks" not in data:
         return True
     hooks = without_ours(data["hooks"])
-    if hooks == data["hooks"]:
+    count = lambda h: json.dumps(h).count("heydot/hook.py")
+    # Nothing of ours there: leave the file exactly as it is.
+    if count(hooks) == count(data["hooks"]):
         return True
     if hooks:
         data["hooks"] = hooks
     else:
         data.pop("hooks")
-    if data:
+    # Emptied: a symlinked file (dotfiles) keeps its link and gets {}, a plain one goes as it came.
+    if data or os.path.islink(CLAUDE_SETTINGS):
         save(CLAUDE_SETTINGS, data)
     else:
         os.remove(CLAUDE_SETTINGS)
@@ -213,12 +224,13 @@ def uninstall():
 
 def check():
     settings = load(CLAUDE_SETTINGS) or {}
-    have = settings.get("hooks") or {}
-    ok = all(sum(1 for g in have.get(e, []) for h in (g.get("hooks", []) if isinstance(g, dict) else []) if ours(h)) == len(groups)
+    have = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
+    listed = lambda v: v if isinstance(v, list) else []
+    ok = all(sum(1 for g in listed(have.get(e)) for h in (listed(g.get("hooks")) if isinstance(g, dict) else []) if ours(h)) == len(groups)
              for e, groups in claude_hooks().items())
-    line = settings.get("statusLine") or {}
+    line = settings.get("statusLine") if isinstance(settings.get("statusLine"), dict) else {}
     report = {"claude": "ok" if ok else "missing"}
-    report["statusLine"] = "ok" if line.get("command") == os.path.join(DATA, "statusline-tap.sh") else "missing"
+    report["statusLine"] = "ok" if line.get("command") == shlex.quote(os.path.join(DATA, "statusline-tap.sh")) else "missing"
     print(json.dumps(report))
 
 

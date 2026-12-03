@@ -35,7 +35,12 @@ public struct ActivityLog: Sendable {
 
     public init(paths: ClaudePaths) { url = paths.appDir.appendingPathComponent("activity.jsonl") }
 
+    // Appends run in parallel background tasks, and load may rewrite the file: one at a time, or lines get lost.
+    private static let lock = NSLock()
+
     public func append(_ e: LogEntry) {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .secondsSince1970
         guard var line = try? enc.encode(e) else { return }
@@ -52,6 +57,8 @@ public struct ActivityLog: Sendable {
 
     /// Oldest first. Rewrites the file without entries past 30 days once it has some.
     public func load() -> [LogEntry] {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
         guard let data = try? Data(contentsOf: url) else { return [] }
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .secondsSince1970
@@ -68,7 +75,12 @@ public struct ActivityLog: Sendable {
     }
 
     public static func csv(_ entries: [LogEntry]) -> String {
-        func cell(_ s: String?) -> String { "\"\((s ?? "").replacingOccurrences(of: "\"", with: "\"\""))\"" }
+        // Commands come from Claude: a cell starting = + - @ would run as a formula in a spreadsheet app.
+        func cell(_ s: String?) -> String {
+            let v = s ?? ""
+            let safe = v.first.map { "=+-@\t\r".contains($0) } == true ? "'" + v : v
+            return "\"\(safe.replacingOccurrences(of: "\"", with: "\"\""))\""
+        }
         let rows = entries.map { e in
             [e.at.ISO8601Format(), e.kind.rawValue, e.name, e.cwd, e.tool ?? "", e.asked ?? "", e.answer ?? "", e.via?.rawValue ?? "", e.risk ?? "",
              String(Int(e.waited))].map(cell).joined(separator: ",")

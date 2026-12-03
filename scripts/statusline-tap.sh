@@ -29,6 +29,8 @@ if [[ $input =~ \"session_id\":\ *\"([A-Za-z0-9-]+)\" ]] && [[ $input == *'"cont
 fi
 
 orig="$dir/original-statusline"
-if [ -s "$orig" ]; then
+# A saved original that leads back here would start the tap again, forever.
+if [ -s "$orig" ] && [ -z "$HEYDOT_TAP" ]; then
+  export HEYDOT_TAP=1
   printf '%s' "$input" | /bin/bash -c "$(cat "$orig")"
 fi

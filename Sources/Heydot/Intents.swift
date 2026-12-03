@@ -15,12 +15,13 @@ enum Intents {
     }
 
     enum Failure: Error, CustomLocalizedStringResourceConvertible {
-        case notRunning, noSuchSession(String), noFolder(String)
+        case notRunning, noSuchSession(String), noFolder(String), noUsage
         var localizedStringResource: LocalizedStringResource {
             switch self {
             case .notRunning: "Heydot isn't running."
             case .noSuchSession(let n): "No running session is called \(n)."
             case .noFolder(let f): "There's no folder at \(f)."
+            case .noUsage: "No usage numbers yet. They arrive with your next Claude Code message."
             }
         }
     }
@@ -42,7 +43,8 @@ struct GetUsageIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<Double> {
         let u = try Intents.app().usage
         let w = window == .fiveHour ? u?.fiveHour : u?.weekly
-        return .result(value: (w?.percent() ?? 0).rounded())
+        guard let w else { throw Intents.Failure.noUsage }
+        return .result(value: w.percent().rounded())
     }
 }
 
@@ -92,7 +94,9 @@ struct OpenSessionIntent: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult {
         let model = try Intents.app()
-        guard let s = model.live.first(where: { model.displayName($0).localizedCaseInsensitiveContains(name) }) else { throw Intents.Failure.noSuchSession(name) }
+        let running = model.live.filter { !$0.isLeftover }
+        guard let s = running.first(where: { model.displayName($0).caseInsensitiveCompare(name) == .orderedSame })
+                ?? running.first(where: { model.displayName($0).localizedCaseInsensitiveContains(name) }) else { throw Intents.Failure.noSuchSession(name) }
         model.open(s)
         return .result()
     }

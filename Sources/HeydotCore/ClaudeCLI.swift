@@ -33,9 +33,9 @@ public struct ClaudeCLI: Sendable {
         public static func remove(_ shortId: String) -> [String] { ["rm", shortId] }
         /// The prompt goes before `-w`, whose name is optional and would otherwise take the prompt as one.
         public static func newOnPhone(name: String, worktree: Bool = false, prompt: String = "") -> [String] {
-            let n = name.trimmingCharacters(in: .whitespaces), p = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let n = name.trimmingCharacters(in: .whitespaces), p = ShellLine.prompt(prompt)
             return ["--bg", "--remote-control"] + (n.isEmpty ? [] : ["-n", n]) + (p.isEmpty ? [] : [p])
-                + (worktree ? ["-w"] + (n.isEmpty ? [] : [ShellLine.slug(n)]) : [])
+                + (worktree ? ["-w"] + (ShellLine.slug(n).isEmpty ? [] : [ShellLine.slug(n)]) : [])
         }
     }
 
@@ -46,9 +46,14 @@ public struct ClaudeCLI: Sendable {
         public static func attach(_ shortId: String) -> String { "claude attach \(quote(shortId))" }
         /// `-w` goes last: its name is optional, so it would take the next argument as one.
         public static func new(cwd: String, name: String, worktree: Bool = false, prompt: String = "") -> String {
-            let n = name.trimmingCharacters(in: .whitespaces), p = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let n = name.trimmingCharacters(in: .whitespaces), p = ShellLine.prompt(prompt)
             return "cd \(quote(cwd)) && claude" + (n.isEmpty ? "" : " -n \(quote(n))") + (p.isEmpty ? "" : " \(quote(p))")
-                + (worktree ? " -w" + (n.isEmpty ? "" : " \(quote(slug(n)))") : "")
+                + (worktree ? " -w" + (slug(n).isEmpty ? "" : " \(quote(slug(n)))") : "")
+        }
+        /// A prompt that starts with "-" would be read as an option; a leading space keeps it a prompt.
+        static func prompt(_ text: String) -> String {
+            let p = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return p.hasPrefix("-") ? " " + p : p
         }
         /// Worktree and branch names can't hold spaces or most punctuation.
         public static func slug(_ name: String) -> String {
@@ -170,7 +175,8 @@ public struct ClaudeCLI: Sendable {
 
     @MainActor
     public func rename(_ s: LiveSession, to name: String) async throws {
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+        // A carriage return would press Return in the terminal.
+        let title = name.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty else { return }
         let (_, win) = try typingTarget(s, busyOK: true)
         try await typeCommand("/rename \(title)", into: win, session: s)

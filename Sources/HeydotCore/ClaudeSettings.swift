@@ -44,7 +44,8 @@ public enum ClaudeSettings {
         }
         obj[key] = value
         let out = try JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        try out.write(to: paths.settingsFile, options: .atomic)
+        // Through a symlinked settings.json (dotfiles), not over the link.
+        try out.write(to: paths.settingsFile.resolvingSymlinksInPath(), options: .atomic)
     }
 }
 
@@ -87,9 +88,10 @@ public struct AllowedRule: Codable, Equatable, Identifiable, Sendable {
         var perms = o["permissions"] as? [String: Any] ?? [:]
         // Claude Code stores brackets inside a rule escaped (`print\(2\)`), so compare without them.
         let plain = { (r: String) in r.replacingOccurrences(of: "\\", with: "") }
-        guard let allow = perms["allow"] as? [String], allow.contains(where: { plain($0) == plain(rule) }) else { return }
-        perms["allow"] = allow.filter { plain($0) != plain(rule) }
+        let same = { (e: Any) in (e as? String).map(plain) == plain(rule) }
+        guard let allow = perms["allow"] as? [Any], allow.contains(where: same) else { return }
+        perms["allow"] = allow.filter { !same($0) }
         o["permissions"] = perms
-        try JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]).write(to: file, options: .atomic)
+        try JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]).write(to: file.resolvingSymlinksInPath(), options: .atomic)
     }
 }

@@ -51,9 +51,11 @@ cp Resources/Sounds/*.wav "$APP/Contents/Resources/"
 # across updates; otherwise ad hoc, which runs fine but makes macOS ask again after each build.
 KC="$HOME/Library/Keychains/heydot-signing.keychain-db"
 # The widget is signed first, with its sandbox entitlements; signing the app then seals it in.
-if [ -f "$KC" ] && security unlock-keychain -p heydot-local "$KC" 2>/dev/null; then
-  codesign --force --keychain "$KC" --sign "Heydot Local" --entitlements Resources/Widget/Widget.entitlements "$WIDGET" >/dev/null 2>&1
-  codesign --force --keychain "$KC" --sign "Heydot Local" "$APP" >/dev/null 2>&1
+# If that signing fails (a keychain without the certificate), ad hoc still gives a working app.
+if [ -f "$KC" ] && security unlock-keychain -p heydot-local "$KC" 2>/dev/null \
+   && codesign --force --keychain "$KC" --sign "Heydot Local" --entitlements Resources/Widget/Widget.entitlements "$WIDGET" >/dev/null 2>&1 \
+   && codesign --force --keychain "$KC" --sign "Heydot Local" "$APP" >/dev/null 2>&1; then
+  :
 else
   codesign --force --sign - --entitlements Resources/Widget/Widget.entitlements "$WIDGET" >/dev/null 2>&1
   codesign --force --sign - "$APP" >/dev/null 2>&1

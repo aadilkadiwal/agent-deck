@@ -36,6 +36,10 @@ ok "Swift $(swift --version 2>/dev/null | grep -o 'Swift version [0-9.]*' | cut 
 command -v python3 >/dev/null || die "Needs python3 (comes with the Command Line Tools)."
 if command -v claude >/dev/null || [ -x "$HOME/.local/bin/claude" ]; then ok "Claude Code found"
 else warn "Claude Code not found on PATH. Heydot will tell you if it can't find it."; fi
+# Checked before anything is built or replaced, so a broken file really leaves everything as it was.
+if [ -f "$SETTINGS" ] && ! python3 -c 'import json,sys; assert isinstance(json.load(open(sys.argv[1])), dict)' "$SETTINGS" 2>/dev/null; then
+  die "~/.claude/settings.json isn't valid JSON. Fix it and run the installer again. Nothing was changed."
+fi
 
 # Use this checkout if we're inside one, otherwise clone or update a copy under ~/.claude/heydot/src.
 # Under `curl | bash` there's no script file, and the current folder may be some stale checkout.
@@ -47,7 +51,8 @@ else
   SRC="$DATA_DIR/src"
   step "Downloading source"
   command -v git >/dev/null || die "Needs git."
-  if [ -d "$SRC/.git" ]; then git -C "$SRC" pull --ff-only --quiet; else rm -rf "$SRC"; git clone --quiet --depth 1 "$REPO_URL" "$SRC"; fi
+  # A build with Xcode regenerates the tracked App Intents metadata; drop that so the pull can't conflict.
+  if [ -d "$SRC/.git" ]; then git -C "$SRC" checkout --quiet -- Resources 2>/dev/null || true; git -C "$SRC" pull --ff-only --quiet; else rm -rf "$SRC"; git clone --quiet --depth 1 "$REPO_URL" "$SRC"; fi
   ok "$SRC"
 fi
 
@@ -71,8 +76,12 @@ echo "$SRC" > "$DATA_DIR/source-path"   # where Settings → Check for updates l
 cp "$SRC/scripts/statusline-tap.sh" "$TAP"
 chmod +x "$TAP"
 python3 - "$SETTINGS" "$TAP" "$DATA_DIR/original-statusline" <<'PY'
-import json, os, shutil, sys
+import json, os, shlex, shutil, sys
 settings, tap, orig_file = sys.argv[1:4]
+# Write through a symlinked settings.json (dotfiles) instead of replacing the link with a file.
+settings = os.path.realpath(settings)
+# Claude Code runs it through a shell; quote() leaves a path without spaces as it is.
+tap = shlex.quote(tap)
 data = {}
 if os.path.exists(settings):
     try:
@@ -90,8 +99,9 @@ line = line if isinstance(line, dict) else {}
 current = line.get("command", "") if line.get("type", "command") == "command" else ""
 if current != tap:
     # Remember what was there so the tap can keep running it and uninstall can put it back.
+    # An older spelling of the tap itself isn't the user's own line: saving it would make the tap run itself.
     with open(orig_file, "w") as f:
-        f.write(current)
+        f.write("" if "heydot/statusline-tap.sh" in current else current)
     data["statusLine"] = {**line, "type": "command", "command": tap}
     with open(settings + ".tmp", "w") as f:
         json.dump(data, f, indent=2)

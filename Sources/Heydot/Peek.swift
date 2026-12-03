@@ -98,13 +98,33 @@ enum Peek {
         guard PeekPlacement.current != .banners, !userAway else { return false }
         var alert = alert
         alert.percent = alert.percent ?? percent
-        if state.alert != nil {
+        if state.alert != nil || StatusMenu.isOpen {
             queue.removeAll { $0.id == alert.id }
             queue.append(alert)
         } else {
             present(alert)
         }
         return true
+    }
+
+    /// A prompt clicked away unanswered (often a click meant for another app) goes to Notification Center, so it isn't lost.
+    static var onClickedAway: ((String) -> Void)?
+
+    private static func clickedAway() {
+        // A click on Dot opens the menu, where the prompt is a card: no banner needed.
+        let onDot = StatusMenu.buttonFrame?.contains(NSEvent.mouseLocation) ?? false
+        if let a = state.alert, a.lifetime == nil, state.doneText == nil, !onDot { onClickedAway?(a.id) }
+        close()
+    }
+
+    /// Prompts are cards in the open menu; anything else waits until it closes.
+    static func menuOpened() {
+        queue.removeAll { $0.lifetime == nil }
+        close()
+    }
+
+    static func menuClosed() {
+        if state.alert == nil, !closing, !queue.isEmpty { present(queue.removeFirst()) }
     }
 
     static func dismiss(id: String) {
@@ -129,7 +149,7 @@ enum Peek {
             state.alert = nil
             state.doneText = nil
             closing = false
-            if !queue.isEmpty { present(queue.removeFirst()) }
+            if !queue.isEmpty, !StatusMenu.isOpen { present(queue.removeFirst()) }
         }
     }
 
@@ -168,9 +188,9 @@ enum Peek {
             withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { state.open = true }
         }
         // Any click elsewhere closes it, like a menu. Questions stay in the dropdown.
-        monitors = [NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in close() },
+        monitors = [NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in clickedAway() },
                     NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { e in
-                        if e.window !== panel { close() }
+                        if e.window !== panel { clickedAway() }
                         return e
                     }].compactMap { $0 }
         countdown?.cancel()

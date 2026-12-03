@@ -35,7 +35,7 @@ struct Meter: View {
         let out: Date? = if !full, case .reachesLimit(let at) = forecast, at > Date() { at } else { nil }
         let elapsed = full ? nil : window.elapsed()
         HStack(spacing: 8) {
-            Text(window.key == "five_hour" ? "5-hour" : window.label).foregroundStyle(.secondary).frame(width: 50, alignment: .leading)
+            Text(["seven_day_opus": "Opus", "seven_day_sonnet": "Sonnet", "spend_limit": "Spend"][window.key] ?? window.label).foregroundStyle(.secondary).frame(width: 50, alignment: .leading)
             MeterBar(percent: pct, elapsed: elapsed)
             Text("\(Int(pct.rounded()))%").fontWeight(.semibold).monospacedDigit()
                 .foregroundStyle(Tone.text(pct))
@@ -44,7 +44,7 @@ struct Meter: View {
                 if let r = window.resetsAt, r <= Date() { Text(checking ? "checking…" : "reset \(Fmt.clock(r))").foregroundStyle(.secondary) }
                 else if full, let r = window.resetsAt { Text("back \(Fmt.clock(r))").foregroundStyle(Tone.riskText) }
                 else if let out { Text("full ~\(Fmt.clock(out))").foregroundStyle(Tone.warnText) }
-                else { Text(window.resetsAt.map { Calendar.current.isDateInToday($0) ? "resets \(Fmt.clock($0))" : "resets \($0.formatted(.dateTime.weekday(.abbreviated)))" } ?? "").foregroundStyle(.secondary) }
+                else { Text(window.resetsAt.map { $0.timeIntervalSinceNow < 86400 ? "resets \($0.formatted(date: .omitted, time: .shortened))" : "resets \($0.formatted(.dateTime.weekday(.abbreviated)))" } ?? "").foregroundStyle(.secondary) }
             }
             .lineLimit(1).frame(width: 92, alignment: .leading)
         }

@@ -128,27 +128,36 @@ public enum Risk {
     // Matches only where a command starts, so `git rm -r` or `echo "rm -rf x"` don't count. A shell's
     // `-c` script starts one, quoted or not (`sh -c "rm -rf x"`, `bash -lc rm -rf ~`), and so do
     // backticks and `$(`.
-    private static let start = #"(^|[;&|(\n`]\s*|\b(sudo|xargs|then|do|exec|env|nohup|command|time)\s+|\s-[a-z]*c\s+["']?)"#
-    private static let rmRecursive = start + #"(\S*/)?rm\s+(-{1,2}[a-zA-Z-]+\s+)*(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\b"#
+    private static let start = #"(^\s*|[;&|(\n`]\s*|\b(sudo|xargs|then|do|exec|env|nohup|command|time|nice)\s+|\bnice\s+-n\s*-?\d+\s+|\btimeout\s+\S+\s+|\s-[a-z]*c\s+["']?)"#
+    // `\rm` skips an alias; still rm.
+    private static let rmRecursive = start + #"\\?(\S*/)?rm\s+(-{1,2}[a-zA-Z-]+\s+)*(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\b"#
+
+    // `git -C repo …` and `git --no-pager …` are still git commands.
+    private static let git = #"\bgit(\s+(-[cC]\s+\S+|--[\w-]+(=\S+)?))*\s+"#
 
     private static let rules: [(pattern: String, reason: String)] = [
         (rmRecursive + #"[^;&|]*\s(\.\.|/|~)"#, "deletes files outside the folder"),
         (rmRecursive, "deletes folders"),
-        (#"\bgit\s+push\b[^;&|]*(\s--force\b|\s-f\b|\s--force-with-lease\b|\s\+\S)"#, "force-pushes"),
-        (#"\bgit\s+reset\s+[^;&|]*--hard\b"#, "throws away local changes"),
-        (#"\bgit\s+clean\s+[^;&|]*-[a-zA-Z]*f"#, "deletes untracked files"),
-        (#"\bgit\s+(checkout|restore)\s+(--\s+)?\.(\s|$)"#, "throws away local changes"),
-        (#"\bgit\s+branch\s+[^;&|]*-D\b"#, "deletes a branch"),
+        (git + #"push\b[^;&|]*(\s--force\b|\s-[a-zA-Z]*f[a-zA-Z]*\b|\s--force-with-lease\b|\s\+\S)"#, "force-pushes"),
+        (git + #"push\b[^;&|]*\s(--delete\b|-d\s|:\S)"#, "deletes a remote branch"),
+        (git + #"reset\s+[^;&|]*--hard\b"#, "throws away local changes"),
+        // A dry run (-n) deletes nothing.
+        (git + #"clean(?![^;&|]*(\s-[a-zA-Z]*n|\s--dry-run))\s+[^;&|]*-[a-zA-Z]*f"#, "deletes untracked files"),
+        (git + #"(checkout|restore)\s+(?!--staged\b|-S\b)([^;&|\s]+\s+)?(--\s+)?\.(\s|$)"#, "throws away local changes"),
+        (git + #"branch\s+[^;&|]*-D\b"#, "deletes a branch"),
+        (git + #"stash\s+(clear|drop)\b"#, "deletes stashed changes"),
         (start + #"sudo\s"#, "runs as administrator"),
-        (#"\b(curl|wget)\b[^;&]*\|\s*(sudo\s+)?(ba|z|da)?sh\b"#, "runs a downloaded script"),
+        (#"\b(curl|wget)\b[^;&]*\|\s*(sudo\s+)?((ba|z|da)?sh\b|(python3?|node|perl|ruby)(\s+-)?\s*($|[;&|)]))"#, "runs a downloaded script"),
+        (#"\b((ba|z|da)?sh|source|\.|eval)\s+(-\w+\s+)*["']?(\$\(|<\()\s*(curl|wget)\b"#, "runs a downloaded script"),
         (#"\b(mkfs|diskutil\s+(erase|partition)|dd\s+[^;&|]*of=/dev/)"#, "writes to a disk"),
-        (#"\bchmod\s+(-R\s+)?[0-7]*777\b"#, "makes files writable by everyone"),
+        (#"\bchmod\s+(-R\s+)?([0-7]*777\b|a\+rwx\b)"#, "makes files writable by everyone"),
+        (#"\b(aws\s+s3\s+(rm|rb)\b|aws\s+s3\s+sync\b[^;&|]*--delete\b|gsutil\s+(-m\s+)?rm\b)"#, "deletes cloud storage"),
         (#"(?i)\b(drop\s+(table|database|schema)|truncate\s+table)\s+[\w"`\[]"#, "deletes database data"),
         (#"\bfind\b[^;&|]*\s-delete\b"#, "deletes files"),
         // .env.example and friends are templates, not secrets.
-        (#"\b(cat|less|more|head|tail|bat|grep|rg|awk|sed|cp|mv|scp|base64|xxd|strings|source|open)\b[^;&|]*(\.env(\.(?!example|sample|template|dist)\w+)?(\s|$|["'])|\.ssh/|\.aws/|\.netrc\b|\.npmrc\b|\.pypirc\b|id_(rsa|ed25519|ecdsa)\b|\.pem\b|\.p12\b|\.keychain)"#, "reads secrets"),
+        (#"\b(cat|less|more|head|tail|bat|grep|rg|awk|sed|cp|mv|scp|base64|xxd|strings|source|open)\b[^;&|]*((?<![\w-])\.env(\.(?!example|sample|template|dist)\w+)?(\s|$|["'])|\.ssh/(?!known_hosts\b|[\w.-]+\.pub\b)|\.aws/|\.netrc\b|\.npmrc\b|\.pypirc\b|id_(rsa|ed25519|ecdsa)\b(?!\.pub)|\.pem\b|\.p12\b|\.keychain)"#, "reads secrets"),
         (start + #"(printenv|env)\s*($|[;&|>])"#, "prints your environment variables"),
-        (#"\b((npm|pnpm|yarn|bun)\s+publish|twine\s+upload|cargo\s+publish|gem\s+push|poetry\s+publish|docker\s+push|gh\s+release\s+create)\b"#, "publishes a package or release"),
+        (#"\b((npm|pnpm|yarn|bun)\s+publish(?![^;&|]*--dry-run)|twine\s+upload|cargo\s+publish|gem\s+push|poetry\s+publish|docker\s+push|gh\s+release\s+create)\b"#, "publishes a package or release"),
         (#"\b(kubectl\s+(apply|delete|replace|rollout|scale|drain)|terraform\s+(apply|destroy)|pulumi\s+(up|destroy)|helm\s+(install|upgrade|uninstall|rollback)|fly(ctl)?\s+deploy|(vercel|netlify)\b[^;&|]*\s--prod)\b"#, "changes live infrastructure"),
         (#"\bcurl\b[^;&|]*(\s(-T|--upload-file)\s|\s(-d|--data|--data-binary|--data-raw|-F|--form)\s+['"]?[\w-]*=?@)"#, "uploads a file"),
         (#"\b(scp|rsync)\b[^;&|]*\s([\w.-]+@)?[\w.-]+:\S*"#, "copies files to another machine"),
@@ -168,9 +177,11 @@ public enum Risk {
 
     /// Temp folders and Claude Code's own plans and memory are where it's expected to write outside the project.
     public static func of(editing path: String, cwd: String) -> String? {
-        guard !cwd.isEmpty, path.hasPrefix("/") else { return nil }
-        let p = (path as NSString).standardizingPath, root = (cwd as NSString).standardizingPath
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard !cwd.isEmpty, !path.isEmpty else { return nil }
+        // Through symlinks, from the session's folder, ignoring case (macOS folders are case-insensitive).
+        let real = { (p: String) in URL(fileURLWithPath: p).resolvingSymlinksInPath().path.lowercased() }
+        let p = real(path.hasPrefix("/") ? path : (cwd as NSString).appendingPathComponent(path)), root = real(cwd)
+        let home = real(FileManager.default.homeDirectoryForCurrentUser.path)
         let fine = [root + "/", "/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/", home + "/.claude/projects/", home + "/.claude/plans/"]
         return p == root || fine.contains(where: p.hasPrefix) ? nil : "edits a file outside this project"
     }

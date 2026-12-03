@@ -149,7 +149,7 @@ enum StatusMenu {
     static func open() {
         guard let content, let button = item?.button, let screen = button.window?.screen ?? NSScreen.main,
               panel?.isVisible != true else { return }
-        Peek.close()
+        Peek.menuOpened()
         let panel = self.panel ?? makePanel()
         self.panel = panel
         available = (button.window?.frame.minY ?? screen.visibleFrame.maxY) - screen.visibleFrame.minY
@@ -190,7 +190,10 @@ enum StatusMenu {
         panel.orderOut(nil)
         content?.removeFromSuperview()   // unmounting fires onDisappear; the view keeps its state
         item?.button?.highlight(false)
+        Peek.menuClosed()
     }
+
+    static var isOpen: Bool { panel?.isVisible == true }
 
     static func fit() { DispatchQueue.main.async { place() } }
 

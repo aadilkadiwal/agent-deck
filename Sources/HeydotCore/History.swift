@@ -60,6 +60,18 @@ public final class HistoryScanner: @unchecked Sendable {
         return out.sorted { $0.lastActive > $1.lastActive }
     }
 
+    /// Claude Code names a project's folder after its path with "/" turned into "-", so "agent-deck" can't be told
+    /// from "agent/deck". The longest part that still exists is the path; the rest is the folder's own name.
+    static func folder(fromSlug slug: String) -> String {
+        guard slug.hasPrefix("-") else { return slug }
+        var path = "", rest = slug.dropFirst().split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        var isDir: ObjCBool = false
+        while rest.count > 1, FileManager.default.fileExists(atPath: path + "/" + rest[0], isDirectory: &isDir), isDir.boolValue {
+            path += "/" + rest.removeFirst()
+        }
+        return path + "/" + rest.joined(separator: "-")
+    }
+
     static func parse(url: URL, mtime: Date, size: Int64, folderSlug: String) -> HistorySession? {
         guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? fh.close() }
@@ -85,7 +97,8 @@ public final class HistoryScanner: @unchecked Sendable {
         var firstAt: Date?, lastAt: Date?, typed: String?, firstPrompt: String?, mode: String?, firstCommand: String?
         for chunk in chunks {
             for line in chunk.split(separator: UInt8(ascii: "\n")) {
-                guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+                // Older Claude Code versions wrote subagent turns into the main file.
+                guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any], o["isSidechain"] as? Bool != true else { continue }
                 if cwd == nil, let c = o["cwd"] as? String { cwd = c }
                 if let b = o["gitBranch"] as? String, !b.isEmpty, b != "HEAD" { branch = b }
                 if let t = o["type"] as? String, t == "user" || t == "assistant",
@@ -123,7 +136,7 @@ public final class HistoryScanner: @unchecked Sendable {
         let p = (typed ?? prompt)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = [custom, agent, ai, p.map { String($0.prefix(60)) }]
             .compactMap { $0 }.first { !$0.isEmpty } ?? String(sessionId.prefix(8))
-        return HistorySession(sessionId: sessionId, fileURL: url, cwd: cwd ?? folderSlug, name: name,
+        return HistorySession(sessionId: sessionId, fileURL: url, cwd: cwd ?? Self.folder(fromSlug: folderSlug), name: name,
                               lastPrompt: p, model: model, lastActive: mtime, bytes: size,
                               branch: branch, firstAt: firstAt, lastAt: lastAt,
                               firstPrompt: firstPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), permissionMode: mode,
@@ -203,7 +216,7 @@ public struct SessionDetail: Equatable, Sendable {
         var d = SessionDetail()
         var seen = Set<String>()
         for line in data.split(separator: UInt8(ascii: "\n")) {
-            guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+            guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any], o["isSidechain"] as? Bool != true else { continue }
             let type = o["type"] as? String
             guard type == "user" || type == "assistant" else { continue }
             let ts = (o["timestamp"] as? String).flatMap(Date.iso)

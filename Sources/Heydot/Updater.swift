@@ -24,10 +24,13 @@ final class Updater: ObservableObject {
         Task {
             defer { busy = false }
             guard (try? await Self.git(src, "rev-parse", "--abbrev-ref", "@{u}")) != nil else {
-                status = "You're up to date."
+                status = "This copy doesn't follow a branch on GitHub, so it can't check. Run install.sh again to update."
                 return
             }
-            _ = try? await Self.git(src, "fetch", "--quiet")
+            guard (try? await Self.git(src, "fetch", "--quiet")) != nil else {
+                status = "Couldn't reach GitHub to check. Try again later."
+                return
+            }
             let count = Int((try? await Self.git(src, "rev-list", "--count", "HEAD..@{u}")) ?? "0") ?? 0
             updatesAvailable = count
             incoming = count == 0 ? [] : ((try? await Self.git(src, "log", "--format=%s", "HEAD..@{u}")) ?? "")

@@ -50,7 +50,9 @@ public struct UsageSnapshot: Equatable, Sendable {
               let rl = o["rate_limits"] as? [String: Any] else { return nil }
         var windows: [LimitWindow] = rl.compactMap { key, value in
             guard let w = value as? [String: Any], let pct = (w["used_percentage"] as? NSNumber)?.doubleValue else { return nil }
-            let reset = (w["resets_at"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+            // Seconds today; also take milliseconds or an ISO string in case the format changes.
+            let reset = (w["resets_at"] as? NSNumber).map { n in Date(timeIntervalSince1970: n.doubleValue > 1e11 ? n.doubleValue / 1000 : n.doubleValue) }
+                ?? (w["resets_at"] as? String).flatMap(Date.iso)
             return LimitWindow(key: key, usedPercent: min(max(pct, 0), 100), resetsAt: reset)
         }
         guard !windows.isEmpty else { return nil }

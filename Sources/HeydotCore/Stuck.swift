@@ -54,6 +54,8 @@ public struct Stuck: Equatable, Sendable {
 
     /// The line that names the failure: the first one that reads like an error, else the last line of output.
     static func errorLine(_ text: String) -> String {
+        // Colour codes from tools like bat, npm or pytest would show as "[31m".
+        let text = text.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[A-Za-z]", with: "", options: .regularExpression)
         let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("Exit code") }
         let hit = lines.first { $0.range(of: #"(?i)\b(error|fail(ed|ure)?|exception|expected|assert|cannot|not found|denied)\b"#, options: .regularExpression) != nil }
         let line = hit ?? lines.last ?? text.split(separator: "\n").first.map(String.init) ?? ""

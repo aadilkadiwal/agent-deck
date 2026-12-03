@@ -346,7 +346,8 @@ struct SessionsTab: View {
             }
         }
         .animation(Motion.spring(reduced: reduceMotion), value: selectedRow?.id)
-        .onChange(of: model.history.count) { selection.formIntersection(Set(all.map(\.id))) }
+        // A search or filter that hides a selected row unselects it, so Delete only ever acts on rows you can see.
+        .onChange(of: rows.map(\.id)) { _, ids in selection.formIntersection(ids) }
     }
 
     private var cards: some View {
@@ -707,7 +708,7 @@ struct Inspector<Actions: View>: View {
                 .help("Use it with claude --resume to pick this conversation up again.")
             HStack {
                 Text(row.id).font(.subheadline.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
-                Button { copy(row.id) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help("Copy")
+                Button { copy(row.id) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help("Copy").accessibilityLabel("Copy session ID")
             }
         }
         if let url = row.live?.phoneURL, let qr = QRCode.image(url.absoluteString) {
@@ -1236,7 +1237,7 @@ struct ApprovalsTab: View {
                 Button("Export CSV…") { export() }.disabled(model.log.isEmpty)
             }
             Table(rows) {
-                TableColumn("Time") { e in Text(Fmt.clock(e.at)).monospacedDigit().help(e.at.formatted(date: .abbreviated, time: .standard)) }
+                TableColumn("Time") { e in Text(e.at.timeIntervalSinceNow > -6 * 86400 ? Fmt.clock(e.at) : e.at.formatted(.dateTime.month(.abbreviated).day().hour().minute())).monospacedDigit().help(e.at.formatted(date: .abbreviated, time: .standard)) }
                     .width(min: 70, ideal: 90)
                 TableColumn("Session") { e in Text(e.name).lineLimit(1).help(e.cwd) }.width(min: 90, ideal: 130)
                 TableColumn("Asked") { e in
