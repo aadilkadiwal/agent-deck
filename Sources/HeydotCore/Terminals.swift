@@ -123,11 +123,11 @@ enum Terminals {
     }
 
     private static func selectTmuxPane(tty: String) -> (tty: String, pid: Int32)? {
-        guard let panes = run("tmux", ["list-panes", "-a", "-F", "#{pane_tty} #{session_name} #{window_id} #{pane_id}"]),
+        guard let panes = run("tmux", ["list-panes", "-a", "-F", "#{pane_tty}\t#{session_name}\t#{window_id}\t#{pane_id}"]),
               let pane = rows(panes, 4).first(where: { $0[0] == tty }) else { return nil }
         _ = run("tmux", ["select-window", "-t", pane[2]])
         _ = run("tmux", ["select-pane", "-t", pane[3]])
-        guard let clients = run("tmux", ["list-clients", "-F", "#{client_tty} #{client_pid} #{client_session}"]),
+        guard let clients = run("tmux", ["list-clients", "-F", "#{client_tty}\t#{client_pid}\t#{client_session}"]),
               let client = rows(clients, 3).first(where: { $0[2] == pane[1] }), let pid = Int32(client[1]) else { return nil }
         return (client[0], pid)
     }
@@ -140,8 +140,9 @@ enum Terminals {
         _ = run("wezterm", ["cli", "activate-pane", "--pane-id", "\(id)"], extra: ["/Applications/WezTerm.app/Contents/MacOS/wezterm"])
     }
 
+    // Tab-separated: a tmux session name can have spaces.
     private static func rows(_ text: String, _ count: Int) -> [[String]] {
-        text.split(separator: "\n").map { $0.split(separator: " ").map(String.init) }.filter { $0.count == count }
+        text.split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }.filter { $0.count == count }
     }
 
     /// GUI apps get a bare PATH, so look in the usual install folders.

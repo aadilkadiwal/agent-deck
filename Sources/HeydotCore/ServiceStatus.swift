@@ -26,8 +26,8 @@ public struct ServiceStatus: Equatable, Sendable {
             (i["components"] as? [[String: Any]] ?? []).contains { watched($0["name"] as? String ?? "") }
         }
         let who = name.hasPrefix("Claude API") ? "the Claude API" : name
-        let what = "Anthropic reports " + ((incident?["name"] as? String).map { $0.prefix(1).lowercased() + $0.dropFirst() } ?? "\(phrase(worst["status"])) \(who)") + "."
-        let link = (incident?["shortlink"] as? String).flatMap(URL.init(string:)) ?? URL(string: page)!
+        let what = "Anthropic reports " + ((incident?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }.map { $0.prefix(1).lowercased() + $0.dropFirst() } ?? "\(phrase(worst["status"])) \(who)") + "."
+        let link = (incident?["shortlink"] as? String).flatMap(URL.init(string:)) ?? URL(string: page) ?? URL(string: "https://status.claude.com")!
         return ServiceStatus(text: what, link: link)
     }
 

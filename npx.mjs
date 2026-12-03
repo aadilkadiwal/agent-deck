@@ -9,7 +9,7 @@ if (process.platform !== "darwin") {
 }
 const script = process.argv[2] === "uninstall" ? "uninstall.sh" : "install.sh";
 try {
-  execSync(`curl -fsSL https://raw.githubusercontent.com/aadilkadiwal/heydot/main/${script} | bash`,
+  execSync(`set -o pipefail; curl -fsSL https://raw.githubusercontent.com/aadilkadiwal/heydot/main/${script} | bash`,
            { stdio: "inherit", shell: "/bin/bash" });
 } catch (err) {
   process.exit(err.status || 1);

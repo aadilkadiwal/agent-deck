@@ -75,7 +75,7 @@ struct Banner: Identifiable, Equatable {
     var actionTitle: String?
     var action: (@MainActor () -> Void)?
     /// Something to undo stays half a minute; the countdown pauses while the pointer is on it or the menu is closed.
-    var lifetime: Double { action == nil ? 4 : 30 }
+    var lifetime: Double { action != nil ? 30 : hint ? 8 : 4 }
     static func == (a: Banner, b: Banner) -> Bool { a.id == b.id }
 }
 
@@ -297,7 +297,7 @@ final class AppModel {
         switch accountStatus {
         case .signedOut?: return "Not signed in to Claude Code"
         case .expired?: return "Your login expired. Open Claude Code once to fix it."
-        case .rateLimited?: return "Anthropic is limiting checks. Next one in \(Int(accountBackoff / 60)) min."
+        case .rateLimited?: return "Anthropic is limiting checks. Next one in \(max(1, Int(lastAccountFetch.addingTimeInterval(accountBackoff).timeIntervalSinceNow / 60))) min."
         case .failed?: return "Couldn't reach Anthropic. Showing this Mac's last numbers" + when
         case .ok?, nil:
             guard usage != nil else { return "None yet. They arrive with your next Claude Code message." }
@@ -413,14 +413,21 @@ final class AppModel {
         history.first { $0.sessionId == sessionId }?.lastPrompt ?? ""
     }
 
+    // Off the main thread: a check under Desktop or Documents waits for macOS's access prompt.
     private func updateRecentFolders() {
-        var seen = Set<String>(), folders: [String] = []
-        // A Claude Code worktree (<project>/.claude/worktrees/<name>) counts as its project, so it never shows up as a look-alike chip.
-        for path in live.map(\.cwd) + history.map(\.cwd) where folders.count < 8 {
-            let cwd = path.range(of: "/.claude/worktrees/").map { String(path[..<$0.lowerBound]) } ?? path
-            if seen.insert(cwd).inserted && FileManager.default.fileExists(atPath: cwd) { folders.append(cwd) }
+        let paths = live.map(\.cwd) + history.map(\.cwd)
+        Task {
+            let folders = await Task.detached {
+                var seen = Set<String>(), folders: [String] = []
+                // A Claude Code worktree (<project>/.claude/worktrees/<name>) counts as its project, so it never shows up as a look-alike chip.
+                for path in paths where folders.count < 8 {
+                    let cwd = path.range(of: "/.claude/worktrees/").map { String(path[..<$0.lowerBound]) } ?? path
+                    if seen.insert(cwd).inserted && FileManager.default.fileExists(atPath: cwd) { folders.append(cwd) }
+                }
+                return folders
+            }.value
+            if folders != recentFolders { recentFolders = folders }
         }
-        if folders != recentFolders { recentFolders = folders }
     }
 
     /// Session files and usage every call. `claude agents` (which starts a process) every 5 s while
@@ -457,15 +464,16 @@ final class AppModel {
         if next != live {
             let now = Date()
             let before = Dictionary(live.map { ($0.sessionId, $0) }, uniquingKeysWith: { a, _ in a })
-            for s in next where s.state == .idle && before[s.sessionId]?.state == .busy {
+            for s in next where s.state == .idle && before[s.sessionId].map({ $0.state != .idle }) == true {
                 stuck[s.sessionId] = nil
                 guard let start = busySince[s.sessionId] else { continue }
                 finishes[s.sessionId] = Finish(at: now, took: now.timeIntervalSince(start), counts: away[s.sessionId]?.counts, busySince: start)
             }
             notifier.sessionsChanged(from: live, to: next, name: displayName)
-            busySince = Dictionary(uniqueKeysWithValues: next.filter { $0.state == .busy }.map { ($0.sessionId, busySince[$0.sessionId] ?? now) })
-            let blocked = Dictionary(uniqueKeysWithValues: next.filter { $0.state == .blocked && !$0.isLeftover }
-                .map { ($0.sessionId, blockedSince[$0.sessionId] ?? now) })
+            // A prompt mid-task is still the same task, as in the Done alert, so its start survives until idle.
+            busySince = Dictionary(next.filter { $0.state != .idle }.map { ($0.sessionId, busySince[$0.sessionId] ?? now) }, uniquingKeysWith: { a, _ in a })
+            let blocked = Dictionary(next.filter { $0.state == .blocked && !$0.isLeftover }
+                .map { ($0.sessionId, blockedSince[$0.sessionId] ?? now) }, uniquingKeysWith: { a, _ in a })
             // A wait with no card (questions in the terminal, prompts while answering here is off) still kept Claude waiting.
             let carded = Set(approvals.map(\.sessionId))
             for (sid, since) in blockedSince where blocked[sid] == nil && !carded.contains(sid) && now.timeIntervalSince(since) >= 3 {
@@ -479,15 +487,15 @@ final class AppModel {
             away = away.filter { id, _ in next.contains { $0.sessionId == id } }
             modes = modes.filter { id, _ in next.contains { $0.sessionId == id } }
             // The Done alert has taken this task's counts by now; the next task starts from zero.
-            for s in next where s.state == .idle && before[s.sessionId]?.state == .busy { taskCounts[s.sessionId] = nil }
+            for s in next where s.state == .idle && before[s.sessionId].map({ $0.state != .idle }) == true { taskCounts[s.sessionId] = nil }
             taskCounts = taskCounts.filter { id, _ in next.contains { $0.sessionId == id } }
             sendQueuedReplies()
             updateAwake()
             updateRecentFolders()
             lookUp(next)
         }
-        let ctx = Dictionary(uniqueKeysWithValues: live.compactMap { s in
-            ContextUsage.load(paths, sessionId: s.sessionId).map { (s.sessionId, $0) } })
+        let ctx = Dictionary(live.compactMap { s in
+            ContextUsage.load(paths, sessionId: s.sessionId).map { (s.sessionId, $0) } }, uniquingKeysWith: { a, _ in a })
         if ctx != context { context = ctx }
         dropAnsweredElsewhere()
         await refreshUsage()
@@ -524,10 +532,12 @@ final class AppModel {
     // MARK: Widget
 
     @ObservationIgnored private var lastWidget: WidgetSnapshot?
+    @ObservationIgnored private var lastWidgetReload = Date.distantPast
 
     /// Rewrites widget.json only when what it shows changed, then asks WidgetKit to redraw.
     private func writeWidget() {
-        let sessions = live.filter { !$0.isLeftover }.prefix(6).map { s -> WidgetSnapshot.Session in
+        // Sessions that need you first, so the widget's few rows never hide one.
+        let sessions = live.filter { !$0.isLeftover }.sorted { Self.widgetRank($0.state) < Self.widgetRank($1.state) }.prefix(6).map { s -> WidgetSnapshot.Session in
             let a = activity[s.sessionId]
             let doing = a.flatMap { a in a.tool.map { t in a.detail.map { "\(t): \($0.split(separator: "\n").first ?? "")" } ?? t } }
             switch s.state {
@@ -541,12 +551,20 @@ final class AppModel {
         let snap = WidgetSnapshot(fiveHour: usage?.fiveHour?.percent(), weekly: usage?.weekly?.percent(), resetsAt: usage?.fiveHour?.resetsAt,
                                   sessions: Array(sessions), updatedAt: Date())
         guard snap.sessions != lastWidget?.sessions || snap.fiveHour != lastWidget?.fiveHour || snap.weekly != lastWidget?.weekly else { return }
+        // WidgetKit rations redraws per day: a new tool line alone ("Bash: npm test") waits a minute; states and limits go at once.
+        let changed = snap.sessions.map(\.state) != lastWidget?.sessions.map(\.state) || snap.fiveHour.map { Int($0) } != lastWidget?.fiveHour.map { Int($0) }
+            || snap.weekly.map { Int($0) } != lastWidget?.weekly.map { Int($0) }
+        guard changed || Date().timeIntervalSince(lastWidgetReload) >= 60 else { return }
         lastWidget = snap
+        lastWidgetReload = Date()
         snap.save(paths.appDir.appendingPathComponent(WidgetSnapshot.fileName))
         WidgetCenter.shared.reloadAllTimelines()
     }
 
     // MARK: Looks stuck
+
+    /// Needs you, then working, then idle: a small widget shows only the first few.
+    private static func widgetRank(_ s: LiveSession.State) -> Int { s == .blocked ? 0 : s == .idle ? 2 : 1 }
 
     private func checkStuck() async {
         lastStuckCheck = Date()
@@ -1093,12 +1111,7 @@ final class AppModel {
     }
 
     /// Details → Recently deleted: puts a delete back from the Trash after the Undo banner is gone.
-    func restore(_ item: DeletedItem) {
-        deletedItems.removeAll { $0.id == item.id }
-        let store = recentlyDeleted, all = deletedItems
-        Task.detached { store.save(all) }
-        undoDelete(item.pairs)
-    }
+    func restore(_ item: DeletedItem) { undoDelete(item.pairs, title: item.title, cwd: item.cwd) }
 
     private func deleted(done: Int, failed: Int, files: [URL], fileFailed: Int, moved: [Leftovers.Moved]) {
         let filesNote = files.isEmpty ? "" : " and \(Fmt.count(files.count - fileFailed, "file"))"
@@ -1110,14 +1123,17 @@ final class AppModel {
         Task { await refreshHistory(); if storage != nil { await refreshStorage() } }
     }
 
-    private func undoDelete(_ moved: [Leftovers.Moved]) {
-        let froms = Set(moved.map(\.from))
-        deletedItems.removeAll { $0.pairs.contains { froms.contains($0.from) } }
-        let store = recentlyDeleted, all = deletedItems
-        Task.detached { store.save(all) }
+    /// What couldn't be put back stays in Recently deleted, so it can be tried again.
+    private func undoDelete(_ moved: [Leftovers.Moved], title: String = "", cwd: String = "") {
         Task {
             let failed = await Task.detached { Leftovers.restore(moved) }.value
-            undone(failed)
+            let froms = Set(moved.map(\.from))
+            let item = deletedItems.first { $0.pairs.contains { froms.contains($0.from) } }
+            deletedItems.removeAll { $0.pairs.contains { froms.contains($0.from) } }
+            if !failed.isEmpty { deletedItems.insert(DeletedItem(title: item?.title ?? title, cwd: item?.cwd ?? cwd, at: item?.at ?? Date(), moved: failed), at: 0) }
+            let store = recentlyDeleted, all = deletedItems
+            Task.detached { store.save(all) }
+            undone(failed.count)
         }
     }
 
@@ -1385,10 +1401,12 @@ final class AppModel {
     }
 
     func repairHooks() async {
-        let out = await Self.python(hookScript, "install")
-        banner = out == nil ? Banner(text: "Couldn't repair the hooks. Running install.sh again fixes it.", isError: true)
-                            : Banner(text: "Fixed. Prompts and usage work again.")
+        let fixed = await Self.python(hookScript, "install") != nil
         await checkHealth()
+        // Repair only puts the hooks back; the status line comes from install.sh.
+        banner = !fixed ? Banner(text: "Couldn't repair the hooks. Check that ~/.claude/settings.json is valid JSON, then try again.", isError: true)
+            : missingHooks.contains("statusLine") ? Banner(text: "Prompts work again. For usage numbers, run install.sh again.", isError: true)
+            : Banner(text: "Fixed. Prompts and usage work again.")
     }
 
     private static func python(_ args: String...) async -> String? {

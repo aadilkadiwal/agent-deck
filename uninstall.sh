@@ -11,8 +11,12 @@ echo "✓ App removed"
 
 if [ -f "$SETTINGS" ]; then
   python3 - "$SETTINGS" "$DATA_DIR/statusline-tap.sh" "$DATA_DIR/original-statusline" <<'PY'
-import json, os, sys
+import json, os, shlex, sys
 settings, tap, orig_file = sys.argv[1:4]
+# Write through a symlinked settings.json (dotfiles) instead of replacing the link with a file.
+settings = os.path.realpath(settings)
+# Claude Code runs it through a shell; quote() leaves a path without spaces as it is.
+tap = shlex.quote(tap)
 try:
     with open(settings) as f:
         data = json.load(f)

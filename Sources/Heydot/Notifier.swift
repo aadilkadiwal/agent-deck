@@ -22,6 +22,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private var busySince: [String: Date] = [:]
     private var lastCelebrated: Date?
     private var held: [Held] = []
+    /// Prompts showing at the notch, ready to go to Notification Center if clicked away unanswered.
+    private var parked: [String: UNMutableNotificationContent] = [:]
 
     private struct Held {
         let alert: PeekAlert, title: String?, body: String, sessionId: String?, category: String?, info: [String: Any], at: Date
@@ -67,6 +69,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             UNNotificationCategory(identifier: "limit-switch", actions: [UNNotificationAction(identifier: "switch", title: "Switch to Sonnet")], intentIdentifiers: []),
         ])
         UNUserNotificationCenter.current().delegate = self
+        Peek.onClickedAway = { [weak self] id in
+            guard let self, let content = self.parked.removeValue(forKey: id) else { return }
+            content.sound = nil
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
@@ -85,7 +92,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                      body: Self.waitingReason(s.waitingFor) ?? "Waiting for you", sessionId: s.sessionId)
             }
             // Answered in the terminal: nothing left to wait for.
-            if s.state != .blocked, prev?.state == .blocked { Peek.dismiss(id: "wait-\(s.sessionId)") }
+            if s.state != .blocked, prev?.state == .blocked { clear("wait-\(s.sessionId)") }
             if s.state == .idle, prev?.state == .busy, let start = busySince[s.sessionId],
                now.timeIntervalSince(start) >= Self.longTask, enabled(Key.finished) {
                 let took = "Done after \(Fmt.duration(now.timeIntervalSince(start)))"
@@ -123,7 +130,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             let pct = w.percent()
             let t = Self.warnAt
             guard pct >= t else { continue }
-            let key = "\(w.key)-\(Int(t))-\(Self.period(w))"
+            let key = "\(w.key)-\(pct >= LimitWindow.full ? "full" : String(Int(t)))-\(Self.period(w))"
             guard fired.insert(key).inserted else { continue }
             warned.insert(w.key)
             var body = Fmt.resetsTitle(w.resetsAt)
@@ -217,8 +224,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     func approvalArrived(_ r: ApprovalRequest, name: String, waited: TimeInterval? = nil) {
         // The session can read as waiting a moment before its card arrives; the card replaces that alert.
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["wait-\(r.sessionId)"])
-        Peek.dismiss(id: "wait-\(r.sessionId)")
+        clear("wait-\(r.sessionId)")
         guard enabled(Key.waiting) else { return }
         let title: String, body: String, category: String?
         var bannerTitle: String?, bannerBody: String?
@@ -270,9 +276,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         post(alert, title: bannerTitle, body: bannerBody ?? String(body.prefix(300)), sessionId: r.sessionId, category: category, info: ["approvalId": r.id])
     }
 
-    func approvalDone(_ id: Int) {
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["approval-\(id)"])
-        Peek.dismiss(id: "approval-\(id)")
+    func approvalDone(_ id: Int) { clear("approval-\(id)") }
+
+    private func clear(_ id: String) {
+        parked[id] = nil
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+        Peek.dismiss(id: id)
     }
 
     /// `title` overrides the alert's title in the macOS banner, which has to make sense later in Notification Center.
@@ -291,21 +300,23 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             }
             alert.quiet = true
         }
-        if model?.peek(alert) == true { return }
-        let center = UNUserNotificationCenter.current()
         let content = UNMutableNotificationContent()
         content.title = title ?? alert.title
         content.body = body
         content.sound = alert.quiet ? nil : UNNotificationSound(named: UNNotificationSoundName("\(alert.kind.sound).wav"))
-        if alert.kind.isLimit, let png = Dot.png(mood: alert.kind, percent: alert.percent) {
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("heydot-\(UUID().uuidString).png")
-            if (try? png.write(to: url)) != nil, let a = try? UNNotificationAttachment(identifier: "dot", url: url) { content.attachments = [a] }
-        }
         var userInfo = info
         if let sessionId { userInfo["sessionId"] = sessionId }
         content.userInfo = userInfo
         if let category { content.categoryIdentifier = category }
-        center.add(UNNotificationRequest(identifier: alert.id, content: content, trigger: nil))
+        if model?.peek(alert) == true {
+            if alert.lifetime == nil { parked[alert.id] = content }
+            return
+        }
+        if alert.kind.isLimit, let png = Dot.png(mood: alert.kind, percent: alert.percent) {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("heydot-\(UUID().uuidString).png")
+            if (try? png.write(to: url)) != nil, let a = try? UNNotificationAttachment(identifier: "dot", url: url) { content.attachments = [a] }
+        }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: alert.id, content: content, trigger: nil))
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,

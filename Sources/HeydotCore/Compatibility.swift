@@ -20,7 +20,8 @@ public enum Compatibility {
     }
 
     public static func isNewer(_ v: String, than base: String = tested) -> Bool {
-        v.compare(base, options: .numeric) == .orderedDescending
+        // "2.1.332-beta.1" is a build of 2.1.332, not a newer version.
+        String(v.prefix { $0 != "-" }).compare(base, options: .numeric) == .orderedDescending
     }
 
     public static func checks(_ paths: ClaudePaths) -> [Check] {

@@ -108,7 +108,7 @@ public struct UsageHeatmap: Equatable, Sendable {
             let day = (calendar.component(.weekday, from: s.at) - calendar.firstWeekday + 7) % 7
             m.cells[day][calendar.component(.hour, from: s.at)] += rise
         }
-        for s in five where s.percent >= 100 && !hitWindows.contains(where: { Forecast.sameWindow($0, s.resetsAt) }) {
+        for s in five where s.percent >= LimitWindow.full && !hitWindows.contains(where: { Forecast.sameWindow($0, s.resetsAt) }) {
             hitWindows.append(s.resetsAt)
         }
         m.limitHits = hitWindows.count

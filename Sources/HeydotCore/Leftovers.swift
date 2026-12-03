@@ -141,7 +141,8 @@ public enum Leftovers {
         return (failed, moved)
     }
 
-    public static func restore(_ moved: [Moved]) -> Int {
+    /// Returns the ones that couldn't be put back.
+    public static func restore(_ moved: [Moved]) -> [Moved] {
         let fm = FileManager.default
         return moved.filter { m in
             do {
@@ -149,6 +150,6 @@ public enum Leftovers {
                 try fm.moveItem(at: m.to, to: m.from)
                 return false
             } catch { return true }
-        }.count
+        }
     }
 }

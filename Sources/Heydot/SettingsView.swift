@@ -40,7 +40,7 @@ struct SettingsView: View {
     @State private var report: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var old: [HistorySession] { model.closed.filter { $0.lastActive < cutoff } }
+    private var old: [HistorySession] { model.closed.filter { $0.lastActive < Calendar.current.startOfDay(for: cutoff) } }
     private var hooksBroken: Bool {
         model.health?["error"] != nil || Self.hookKeys.contains { model.health?[$0.0] as? String == "missing" }
     }
@@ -569,7 +569,7 @@ private struct ShortcutRecorder: View {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
             if e.keyCode == 53 { stop(restore: true); return nil }   // Esc
             guard let key = MenuHotkey(event: e) else {
-                problem = "Use ⌃ or ⌥ with a key, or ⌘⇧ with a key."
+                problem = "Use two of ⌃ ⌥ ⌘ with a key (like ⌃⌥Space), or ⌘⇧ with a key."
                 NSSound.beep()
                 return nil
             }

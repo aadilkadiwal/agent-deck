@@ -161,8 +161,8 @@ struct MenuView: View {
                 move(press.key == .downArrow ? 1 : -1, proxy); return .handled
             }
             // Return falls through to the window only when this ignores it, so an open confirm bar's default button gets it.
-            .onKeyPress(.return, phases: .down) { press in actionsOpen || typing || confirm != nil ? .ignored : activate(command: press.modifiers.contains(.command)) }
-            .onKeyPress(characters: CharacterSet(charactersIn: "1234")) { press in actionsOpen || typing ? .ignored : answerOption(press.characters) }
+            .onKeyPress(.return, phases: .down) { press in actionsOpen || typing || showingNew || confirm != nil ? .ignored : activate(command: press.modifiers.contains(.command)) }
+            .onKeyPress(characters: CharacterSet(charactersIn: "1234")) { press in actionsOpen || typing || showingNew ? .ignored : answerOption(press.characters) }
             .onKeyPress(characters: CharacterSet(charactersIn: Self.rowKeys)) { press in
                 press.modifiers.isEmpty && !actionsOpen && !typing ? rowKey(press.characters) : .ignored
             }
@@ -175,11 +175,14 @@ struct MenuView: View {
                     Button("") { model.showSettings?() }.keyboardShortcut(",")
                     Button("") { tab = .running }.keyboardShortcut("1")
                     Button("") { tab = .recent }.keyboardShortcut("2")
+                    // Like ⌘⌫, ⌘⏎ is a key equivalent so it still works after a click in a card takes the focus.
+                    Button("") { if !actionsOpen && !typing && !showingNew && confirm == nil { _ = activate(command: true) } }
+                        .keyboardShortcut(.return, modifiers: .command)
                     // ⌘⌫ and ⌘. are key equivalents, so onKeyPress never sees them. ⌘⌫ only ever denies a prompt
                     // (in a text field it keeps its usual job); stopping a session is ⌘., so one chord never means two things.
                     Button("") {
                         if typing { NSApp.sendAction(#selector(NSResponder.deleteToBeginningOfLine(_:)), to: nil, from: nil); return }
-                        guard !actionsOpen, case .card(let id) = cursor else { return }
+                        guard !actionsOpen, !showingNew, case .card(let id) = cursor else { return }
                         _ = denyCard(id)
                     }
                     .keyboardShortcut(.delete, modifiers: .command)
@@ -206,6 +209,11 @@ struct MenuView: View {
             // However a confirm bar or the new-session form closes (Save, Send, Cancel, Start…), the keys go back to the list.
             .onChange(of: confirm) { _, now in if now == nil { listFocused = true } }
             .onChange(of: showingNew) { _, now in if !now { listFocused = true } }
+            // After an answer, or when a prompt arrives with nothing picked, the keys move to the first card still waiting.
+            .onChange(of: model.pendingApprovals.map(\.id)) { _, ids in
+                if case .card(let id)? = cursor, ids.contains(id) { return }
+                if cursor == nil || cursor.map({ if case .card = $0 { true } else { false } }) == true { cursor = ids.first.map { .card($0) } }
+            }
             .onChange(of: urgent) { was, now in
                 guard was, !now, model.menuOpen, only == nil, !showingNew, !searching else { return }
                 allClear = true
@@ -745,7 +753,7 @@ struct MenuView: View {
     /// The panel's cancelOperation calls this too, since a mouse click can leave no SwiftUI view focused.
     private func escape() {
         if actionsOpen { closeActions(); return }
-        if model.recap != nil, confirm == nil { withAnimation(Motion.spring(reduced: reduceMotion)) { model.dismissRecap() }; return }
+        if model.recap != nil, confirm == nil, !showingNew, only == nil, !searching { withAnimation(Motion.spring(reduced: reduceMotion)) { model.dismissRecap() }; return }
         if confirm != nil { confirm = nil; listFocused = true; return }
         if searching { search = ""; return }
         if previewing != nil { withAnimation(Motion.snappy(reduceMotion)) { previewing = nil }; return }
@@ -1257,7 +1265,7 @@ struct BannerView: View {
             .transition(.move(edge: .top).combined(with: .opacity))
             // Counts down only while shown and not pointed at, so Undo is still there when you reach for it.
             .task(id: b.id) {
-                guard !b.isError else { return }
+                guard !b.isError || b.hint else { return }
                 left = b.lifetime
                 while left > 0 {
                     try? await Task.sleep(nanoseconds: 100_000_000)
@@ -1516,3 +1524,4 @@ struct WelcomeCard: View {
         }
     }
 }
+
